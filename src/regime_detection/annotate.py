@@ -82,7 +82,7 @@ def blind_sheet(
 def save_sheet(sheet: Sequence[dict[str, Any]], path: str | Path) -> None:
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
-    with path.open("w", encoding="utf-8") as fh:
+    with path.open("w", encoding="utf-8", newline="\n") as fh:
         for row in sheet:
             fh.write(json.dumps(row, ensure_ascii=False) + "\n")
 

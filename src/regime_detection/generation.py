@@ -35,7 +35,10 @@ def render_prompt(tokenizer: Any, user_prompt: str, system_prompt: str = "") -> 
 
 
 class SubjectModel:
-    """Frozen subject-model wrapper (Granite 4.1 3B by default). Lazy torch import."""
+    """HF Transformers subject-model wrapper (intervention backend). Lazy torch import."""
+
+    backend_name = "hf_transformers"
+    implementation = "transformers_forward_hooks"
 
     def __init__(self, cfg: dict[str, Any]) -> None:
         self.cfg = cfg
@@ -165,6 +168,167 @@ class SubjectModel:
         return outs
 
 
+class VLLMSubjectModel:
+    """vLLM subject-model wrapper (Q0 behavioral backend only). Lazy vLLM import."""
+
+    backend_name = "vllm"
+    implementation = "vllm_engine"
+
+    def __init__(self, cfg: dict[str, Any]) -> None:
+        self.cfg = cfg
+        self.model_name = cfg["subject_model"]["name"]
+        self._llm = None
+        self._tokenizer = None
+
+    def load(self) -> None:
+        if self._llm is not None:
+            return
+        from vllm import LLM  # type: ignore
+
+        dtype_name = self.cfg["subject_model"].get("dtype", "bfloat16")
+        self._llm = LLM(model=self.model_name, dtype=dtype_name, trust_remote_code=False)
+        self._tokenizer = self._llm.get_tokenizer()
+        if self._tokenizer.pad_token_id is None:
+            self._tokenizer.pad_token = self._tokenizer.eos_token
+
+    @property
+    def tokenizer(self):
+        self.load()
+        return self._tokenizer
+
+    @property
+    def llm(self):
+        self.load()
+        return self._llm
+
+    @property
+    def model(self):
+        raise RuntimeError(
+            "vLLM backend is behavioral-only and exposes no hookable HF model; "
+            "use the HF Transformers backend for interventions"
+        )
+
+    def render(self, user_prompt: str) -> str:
+        return render_prompt(
+            self.tokenizer, user_prompt, self.cfg["subject_model"].get("system_prompt", "")
+        )
+
+    def generate(
+        self,
+        rendered_prompts: Sequence[str],
+        do_sample: bool = True,
+        seed: int | None = None,
+        num_return_sequences: int = 1,
+    ) -> list[dict[str, Any]]:
+        self.load()
+        from vllm import SamplingParams  # type: ignore
+
+        max_new = int(self.cfg["subject_model"]["max_new_tokens"])
+        temp = float(self.cfg["generation"]["stochastic"]["temperature"])
+        top_p = float(self.cfg["generation"]["stochastic"]["top_p"])
+        if seed is None:
+            seed = stable_seed(int(self.cfg["generation"]["seed_base"]), "call", 0)
+        prompts = list(rendered_prompts)
+        n = int(num_return_sequences) if do_sample else 1
+        params = SamplingParams(
+            n=n,
+            temperature=temp if do_sample else 0.0,
+            top_p=top_p if do_sample else 1.0,
+            max_tokens=max_new,
+            seed=int(seed),
+        )
+        outputs = self._llm.generate(prompts, params)
+        tok = self._tokenizer
+        outs: list[dict[str, Any]] = []
+        for output in outputs:
+            prompt_tokens = len(getattr(output, "prompt_token_ids", []) or [])
+            for comp in output.outputs:
+                token_ids = list(getattr(comp, "token_ids", []) or [])
+                text = getattr(comp, "text", None)
+                if text is None:
+                    text = tok.decode(token_ids, skip_special_tokens=True)
+                raw_finish = getattr(comp, "finish_reason", None)
+                finish_reason = (
+                    "eos"
+                    if raw_finish in {"stop", "eos", "stop_token"}
+                    else "max_new_tokens"
+                    if raw_finish in {"length", "max_tokens"}
+                    else str(raw_finish or "unknown")
+                )
+                outs.append(
+                    {
+                        "completion": text,
+                        "output_token_ids": token_ids,
+                        "n_completion_tokens": len(token_ids),
+                        "prompt_tokens": int(prompt_tokens),
+                        "finish_reason": finish_reason,
+                        "seed": int(seed),
+                        "do_sample": bool(do_sample),
+                        "temperature": temp if do_sample else 0.0,
+                        "top_p": top_p if do_sample else 1.0,
+                        "batch_seed": int(seed),
+                    }
+                )
+        return outs
+
+
+def make_subject_backend(cfg: dict[str, Any], role: str):
+    """Construct the pre-declared backend for a pipeline role.
+
+    ``role`` is ``behavioral`` (Q0: vLLM only) or ``intervention`` (Q1c/Q2:
+    HF Transformers + hooks, including the HF-native no-op arm).
+    """
+    backend = cfg["backends"][role]["backend"]
+    if backend == "vllm":
+        return VLLMSubjectModel(cfg)
+    if backend == "hf_transformers":
+        return SubjectModel(cfg)
+    raise ValueError(f"unknown backend {backend!r} for role {role!r}")
+
+
+def validate_subject_backend(subject: Any, cfg: dict[str, Any], role: str) -> str:
+    """Enforce the frozen backend split; cross-backend use is forbidden."""
+    spec = cfg.get("backends", {}).get(role)
+    if not spec:
+        return getattr(subject, "backend_name", role)
+    expected = spec["backend"]
+    # Test doubles without a backend_name inherit the expected production label.
+    actual = getattr(subject, "backend_name", expected)
+    if actual != expected:
+        raise ValueError(
+            f"backend split violation: {role} role requires {expected!r}, got {actual!r}; "
+            "cross-backend comparisons/use are forbidden"
+        )
+    return actual
+
+
+COMPARISON_METADATA_KEYS = ("backend", "implementation", "layer_set", "decoding")
+
+
+def comparison_signature(meta: dict[str, Any] | None) -> dict[str, Any]:
+    meta = meta or {}
+    sig = {k: meta.get(k) for k in COMPARISON_METADATA_KEYS}
+    if isinstance(sig.get("decoding"), dict):
+        sig["decoding"] = dict(sorted(sig["decoding"].items()))
+    return sig
+
+
+def validate_same_comparison_metadata(metas: Sequence[dict[str, Any] | None], context: str) -> None:
+    """Reject cross-backend or mismatched comparisons; like-with-like only."""
+    present = [m for m in metas if m]
+    if not present:
+        return
+    if len(present) != len(metas):
+        raise ValueError(f"incomplete comparison metadata for {context}: every arm/candidate must be identified")
+    sigs = [comparison_signature(m) for m in present]
+    first = sigs[0]
+    if any(s != first for s in sigs[1:]):
+        raise ValueError(
+            f"cross-backend/mismatched comparison forbidden for {context}: {sigs}; "
+            "comparisons require identical backend, implementation, layer set, and decoding"
+        )
+
+
 @dataclass
 class SequentialResult:
     condition_id: str
@@ -242,7 +406,7 @@ def run_sequential_sampling(
 
 
 def run_condition_with_model(
-    subject: "SubjectModel",
+    subject: Any,
     judge: Any,
     condition: dict[str, Any],
     cfg: dict[str, Any],
@@ -251,6 +415,8 @@ def run_condition_with_model(
     cap_override: int | None = None,
     include_greedy: bool = True,
     extra_meta: dict[str, Any] | None = None,
+    store: Any | None = None,
+    env_fingerprint: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Run one condition: one greedy completion plus frozen sequential stochastic sampling.
 
@@ -262,9 +428,25 @@ def run_condition_with_model(
 
     from .activations import InterventionHooks
 
+    role = "behavioral" if arm == "none" and arm_spec is None else "intervention"
+    actual_backend = validate_subject_backend(subject, cfg, role)
+    backend_spec = cfg.get("backends", {}).get(role, {})
     rendered = subject.render(condition["prompt"])
     seed_base = int(cfg["generation"]["seed_base"])
     extra = dict(extra_meta or {})
+    extra.update(
+        {
+            "backend": actual_backend,
+            "implementation": getattr(subject, "implementation", backend_spec.get("implementation", actual_backend)),
+            "layer_set": (
+                cfg["q1"]["intervention"].get("primary_layers", "all")
+                if role == "intervention"
+                else "behavioral_no_hooks"
+            ),
+        }
+    )
+    if env_fingerprint is not None:
+        extra["env_fingerprint"] = env_fingerprint
 
     def classify(recs: list[dict[str, Any]]) -> list[str]:
         outs = judge.judge_batch(
@@ -287,32 +469,51 @@ def run_condition_with_model(
 
     def generate_batch(batch_index: int, n: int) -> list[dict[str, Any]]:
         seed = stable_seed(seed_base, f"{condition['condition_id']}:{arm}", batch_index)
+        existing = store.load_batch(batch_index) if store is not None else []
+        existing_by_key = {
+            (int(r.get("seed", -1)), int(r.get("sample_index", -1))): r
+            for r in existing
+            if r.get("condition_id") == condition["condition_id"] and r.get("arm") == arm
+        }
+        expected_indices = [batch_index * n + j for j in range(n)]
+        if existing_by_key and all((seed, idx) in existing_by_key for idx in expected_indices):
+            return [existing_by_key[(seed, idx)] for idx in expected_indices]
         outs = subject.generate(
             [rendered], do_sample=True, seed=seed, num_return_sequences=n
         )
         if len(outs) != n:
             raise RuntimeError(f"model returned {len(outs)} samples for requested {n}")
         recs = []
+        new_recs = []
         for j, o in enumerate(outs):
+            sample_index = batch_index * n + j
+            key = (seed, sample_index)
+            if key in existing_by_key:
+                recs.append(existing_by_key[key])
+                continue
             rec = {
                 "condition_id": condition["condition_id"],
                 "operation_id": condition["operation_id"],
                 "edit_type": condition["edit_type"],
                 "kind": condition["kind"],
                 "arm": arm,
+                "batch_index": int(batch_index),
                 "condition_prompt": condition["prompt"],
                 "rendered_prompt": rendered,
-                "sample_index": batch_index * n + j,
+                "sample_index": sample_index,
                 "is_greedy": False,
                 **extra,
                 **o,
             }
             recs.append(rec)
+            new_recs.append(rec)
+        if store is not None and new_recs:
+            store.append_batch(batch_index, new_recs)
         return recs
 
     hook_ctx = (
         nullcontext()
-        if arm_spec is None
+        if arm_spec is None or arm_spec.get("mode") == "no_op"
         else InterventionHooks(
             subject.model,
             arm_spec["mode"],
@@ -333,6 +534,7 @@ def run_condition_with_model(
                 "edit_type": condition["edit_type"],
                 "kind": condition["kind"],
                 "arm": arm,
+                "batch_index": -1,
                 "condition_prompt": condition["prompt"],
                 "rendered_prompt": rendered,
                 "sample_index": -1,

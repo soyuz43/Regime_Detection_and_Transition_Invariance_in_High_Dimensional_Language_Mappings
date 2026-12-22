@@ -65,7 +65,14 @@ REQUIRED_KEYS = [
     "manipulation.human_validated_pairs",
     "manipulation.type_failure_threshold",
     "hypotheses.h3.min_difference",
+    "backends.behavioral.backend",
+    "backends.intervention.backend",
+    "backends.behavioral.all_behavioral_generations",
+    "backends.intervention.all_arms_including_no_op",
+    "backends.intervention.no_op_hf_native",
+    "backends.intervention.forbid_cross_backend_comparisons",
     "q1.readout.sd_margin",
+    "q1.budget_rule.order",
     "q1.intervention.cap_n",
     "q1.intervention.arms",
     "q2.primary.n_boot",
@@ -73,6 +80,8 @@ REQUIRED_KEYS = [
     "q2.min_estimable_fraction",
     "q2.multiple_realizability.min_principal_angle_deg",
     "q2.multiple_realizability.max_subspace_overlap",
+    "compute.colab_env_sensitivity.prefer_single_gpu_type",
+    "data_grid.data_manifest",
 ]
 
 
@@ -106,6 +115,31 @@ def validate_config(cfg: dict[str, Any], require_rater_branch: bool = False) -> 
         problems.append("frozen decoding requires top_p 1.0")
     if _get(cfg, "annotation.kappa_adequate") <= _get(cfg, "annotation.kappa_marginal"):
         problems.append("kappa_adequate must exceed kappa_marginal")
+    if _get(cfg, "backends.behavioral.backend") != "vllm":
+        problems.append("frozen backend split requires behavioral backend = vllm")
+    if _get(cfg, "backends.intervention.backend") != "hf_transformers":
+        problems.append("frozen backend split requires intervention backend = hf_transformers")
+    for key in (
+        "backends.behavioral.all_behavioral_generations",
+        "backends.intervention.all_arms_including_no_op",
+        "backends.intervention.no_op_hf_native",
+        "backends.intervention.forbid_cross_backend_comparisons",
+    ):
+        if _get(cfg, key) is not True:
+            problems.append(f"{key} must be true")
+    if list(_get(cfg, "q1.budget_rule.order")) != list(_get(cfg, "q1.candidate_priority")):
+        problems.append("q1.budget_rule.order must equal q1.candidate_priority")
+    if not _get(cfg, "q1.budget_rule.stop_when_remaining_budget_lt_next_candidate_estimated_cost"):
+        problems.append("budget rule must stop when remaining budget < next candidate estimated cost")
+    if not _get(cfg, "q1.budget_rule.unrun_reported_as_untested_scope"):
+        problems.append("budget rule must report unrun candidates as untested scope")
+    if not _get(cfg, "q1.budget_rule.never_drop_after_outcomes"):
+        problems.append("budget rule must never drop candidates after seeing outcomes")
+    bdec = cfg.get("backends", {}).get("behavioral", {}).get("decoding", {})
+    idec = cfg.get("backends", {}).get("intervention", {}).get("decoding", {})
+    for name, dec in (("behavioral", bdec), ("intervention", idec)):
+        if float(dec.get("temperature", -1.0)) != 1.0 or float(dec.get("top_p", -1.0)) != 1.0:
+            problems.append(f"{name} backend decoding requires temperature 1.0 / top_p 1.0")
 
     branch = cfg.get("annotation", {}).get("rater_branch")
     if branch is not None and branch not in (1, 2):

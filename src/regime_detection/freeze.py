@@ -9,22 +9,29 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from .config import REPO_ROOT, config_sha256, load_config, validate_config
+from .config import ConfigError, REPO_ROOT, config_sha256, load_config, validate_config
 
 FILES_TO_HASH = [
     "configs/frozen_v1.yaml",
     "docs/FROZEN_SPEC.md",
     "docs/COMPUTE_ACCOUNTING.md",
+    "docs/DATA_SCHEMA.md",
     "src/Validation_Protocol.md",
 ]
 
+# Cross-platform portability rule: hash canonical bytes, not raw checkout bytes.
+# Read the file, normalize CRLF and lone CR line endings to LF, then SHA-256.
+HASH_CANONICALIZATION = "read_bytes_normalize_crlf_and_cr_to_lf_then_sha256"
+
+
+def canonical_bytes(path: Path) -> bytes:
+    data = Path(path).read_bytes()
+    return data.replace(b"\r\n", b"\n").replace(b"\r", b"\n")
+
 
 def sha256_file(path: Path) -> str:
-    h = hashlib.sha256()
-    with path.open("rb") as fh:
-        for chunk in iter(lambda: fh.read(65536), b""):
-            h.update(chunk)
-    return h.hexdigest()
+    """SHA-256 of canonical LF-normalized bytes."""
+    return hashlib.sha256(canonical_bytes(path)).hexdigest()
 
 
 def instrument_hashes(repo_root: Path | None = None) -> dict[str, str]:
@@ -37,6 +44,14 @@ def instrument_hashes(repo_root: Path | None = None) -> dict[str, str]:
     src_dir = root / "src" / "regime_detection"
     if src_dir.exists():
         files.extend(sorted(src_dir.glob("*.py")))
+    tests_dir = root / "tests"
+    if tests_dir.exists():
+        for p in sorted(tests_dir.rglob("*")):
+            if not p.is_file():
+                continue
+            if "__pycache__" in p.parts or p.suffix in {".pyc", ".pyo"} or p.name.startswith("."):
+                continue
+            files.append(p)
     return {str(p.relative_to(root)).replace("\\", "/"): sha256_file(p) for p in files}
 
 
@@ -68,6 +83,15 @@ def make_manifest(
     problems: list[str] = []
     if mode == "main":
         validate_config(cfg, require_rater_branch=True)
+        from .data_manifest import data_gate_status
+
+        gate = data_gate_status(root)
+        if not gate.get("ready"):
+            raise ConfigError(
+                "main freeze blocked: task-grid/data gate not ready ("
+                + str(gate.get("reason"))
+                + ")"
+            )
     else:
         try:
             validate_config(cfg, require_rater_branch=False)
@@ -78,14 +102,22 @@ def make_manifest(
     unresolved = []
     if branch not in (1, 2):
         unresolved.append("annotation.rater_branch")
+    git = git_state(root)
+    from .data_manifest import data_gate_status
+
+    gate = data_gate_status(root)
     manifest = {
         "protocol_version": cfg.get("protocol_version"),
         "freeze_mode": mode,
         "status": "main_frozen" if mode == "main" else "pilot_frozen",
         "timestamp_utc": datetime.now(timezone.utc).isoformat(),
+        "hash_algorithm": "sha256",
+        "hash_canonicalization": HASH_CANONICALIZATION,
         "config_sha256": config_sha256(cfg),
         "file_sha256": instrument_hashes(root),
-        "git": git_state(root),
+        "git": git,
+        "git_commit_sha": git.get("commit"),
+        "data_grid_gate": gate,
         "unresolved_before_main_freeze": unresolved,
         "thresholds_snapshot": {
             "precision_max_n": cfg["precision"]["max_n"],
@@ -110,7 +142,7 @@ def make_manifest(
             "q2_min_principal_angle_deg": cfg["q2"]["multiple_realizability"]["min_principal_angle_deg"],
             "q2_max_subspace_overlap": cfg["q2"]["multiple_realizability"]["max_subspace_overlap"],
         },
-        "note": "Main freeze requires annotation.rater_branch = 1 or 2. No outcome or threshold changes after main freeze.",
+        "note": "Main freeze requires annotation.rater_branch = 1 or 2 and a validated, manipulation-checked, hashed 40-operation data grid. No outcome or threshold changes after main freeze.",
     }
     return manifest
 
@@ -118,7 +150,7 @@ def make_manifest(
 def write_manifest(manifest: dict[str, Any], path: str | Path) -> None:
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
-    with path.open("w", encoding="utf-8") as fh:
+    with path.open("w", encoding="utf-8", newline="\n") as fh:
         json.dump(manifest, fh, indent=2, sort_keys=True)
         fh.write("\n")
 

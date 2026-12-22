@@ -8,8 +8,9 @@ from pathlib import Path
 from typing import Any
 
 from .annotate import annotation_verdict, load_labels
-from .compute import compute_plan
+from .compute import compute_plan, plan_candidate_budget
 from .config import load_config, validate_config
+from .data_manifest import make_data_manifest, validate_task_grid, verify_data_manifest, write_data_manifest
 from .freeze import make_manifest, verify_manifest, write_manifest
 from .grid import (
     add_folds,
@@ -43,7 +44,7 @@ def _cmd_compute_plan(args):
     plan = compute_plan(cfg)
     if args.out:
         Path(args.out).parent.mkdir(parents=True, exist_ok=True)
-        Path(args.out).write_text(json.dumps(plan, indent=2), encoding="utf-8")
+        Path(args.out).write_text(json.dumps(plan, indent=2), encoding="utf-8", newline="\n")
     else:
         print(json.dumps(plan, indent=2))
 
@@ -69,7 +70,7 @@ def _cmd_annotation_verdict(args):
     verdict = annotation_verdict(a, b, cfg)
     text = json.dumps(verdict, indent=2)
     if args.out:
-        Path(args.out).write_text(text, encoding="utf-8")
+        Path(args.out).write_text(text, encoding="utf-8", newline="\n")
     else:
         print(text)
 
@@ -85,7 +86,7 @@ def _cmd_q0(args):
     out = q0_report(a, b, conditions, counts, domains, cfg, n_boot=args.n_boot)
     text = json.dumps(out, indent=2, default=str)
     if args.out:
-        Path(args.out).write_text(text, encoding="utf-8")
+        Path(args.out).write_text(text, encoding="utf-8", newline="\n")
     else:
         print(text)
 
@@ -98,9 +99,122 @@ def _cmd_q2_pair(args):
     )
     text = json.dumps(out, indent=2, default=str)
     if args.out:
-        Path(args.out).write_text(text, encoding="utf-8")
+        Path(args.out).write_text(text, encoding="utf-8", newline="\n")
     else:
         print(text)
+
+
+def _cmd_validate_grid(args):
+    cfg = load_config(args.config)
+    ops = load_operations(args.operations)
+    result = validate_task_grid(ops, cfg, pilot_debug=args.pilot_debug)
+    summary = {
+        k: result[k]
+        for k in (
+            "valid",
+            "problems",
+            "n_operations",
+            "n_conditions",
+            "domains",
+            "domain_counts",
+            "taxonomy",
+            "iso_types",
+            "structural_axes",
+            "pilot_debug",
+        )
+    }
+    print(json.dumps(summary, indent=2))
+    if not result["valid"]:
+        raise SystemExit(1)
+
+
+def _cmd_hash_data(args):
+    manifest = make_data_manifest(
+        operations_path=args.operations,
+        conditions_path=args.conditions,
+        manipulation_path=args.manipulation,
+        cfg_path=args.config,
+        pilot_debug=args.pilot_debug,
+    )
+    write_data_manifest(manifest, args.out)
+    print(json.dumps({"status": manifest["status"], "grid_ready": manifest["grid_ready"], "out": args.out, "missing": manifest["missing_for_validated_grid"]}))
+
+
+def _cmd_verify_data(args):
+    manifest = json.loads(Path(args.manifest).read_text(encoding="utf-8"))
+    private = {
+        "operations": args.operations,
+        "conditions": args.conditions,
+        "manipulation": args.manipulation,
+    }
+    result = verify_data_manifest(manifest, private_paths=private if any(private.values()) else None)
+    print(json.dumps(result, indent=2))
+    if not result["ok"]:
+        raise SystemExit(1)
+
+
+def _cmd_smoke_test(args):
+    import numpy as np
+
+    from .judge import JudgeOutput
+    from .runner import run_smoke_test
+
+    cfg = load_config(args.config)
+    if args.mock:
+        class _MockSubject:
+            backend_name = "hf_transformers"
+            implementation = "transformers_forward_hooks"
+
+            def load(self):
+                return None
+
+            def render(self, prompt):
+                return f"User: {prompt}\nAssistant:"
+
+            def generate(self, rendered_prompts, do_sample=True, seed=None, num_return_sequences=1):
+                out = []
+                for j in range(num_return_sequences):
+                    out.append(
+                        {
+                            "completion": "OK",
+                            "output_token_ids": [1],
+                            "n_completion_tokens": 1,
+                            "prompt_tokens": 8,
+                            "finish_reason": "eos",
+                            "seed": seed,
+                            "do_sample": do_sample,
+                            "temperature": 1.0 if do_sample else 0.0,
+                            "top_p": 1.0,
+                        }
+                    )
+                return out
+
+        class _MockJudge:
+            def judge_batch(self, requests, completions):
+                return [JudgeOutput(label="operational_execution", raw='{"label":"operational_execution"}', parsed=True) for _ in completions]
+
+        subject = _MockSubject()
+        judge = _MockJudge()
+        extract_fn = lambda s, r: {"last_token": np.zeros((1, 2, 4), dtype=np.float32), "mean_pool": np.zeros((1, 2, 4), dtype=np.float32)}
+        hook_fn = lambda s, r, d: {"completion": "OK", "output_token_ids": [1]}
+    else:
+        subject = judge = extract_fn = hook_fn = None
+    record = run_smoke_test(
+        cfg,
+        args.checkpoint_root,
+        subject=subject,
+        judge=judge,
+        extract_fn=extract_fn,
+        hook_fn=hook_fn,
+    )
+    print(json.dumps(record, indent=2, default=str))
+    if not record["ok"]:
+        raise SystemExit(1)
+
+
+def _cmd_plan_budget(args):
+    cfg = load_config(args.config)
+    print(json.dumps(plan_candidate_budget(cfg, args.remaining), indent=2))
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -151,6 +265,35 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--seed", type=int, default=0)
     sp.add_argument("--out", default=None)
     sp.set_defaults(func=_cmd_q2_pair)
+
+    sp = sub.add_parser("validate-grid")
+    sp.add_argument("--operations", required=True)
+    sp.add_argument("--pilot-debug", action="store_true")
+    sp.set_defaults(func=_cmd_validate_grid)
+
+    sp = sub.add_parser("hash-data")
+    sp.add_argument("--operations", default=None)
+    sp.add_argument("--conditions", default=None)
+    sp.add_argument("--manipulation", default=None)
+    sp.add_argument("--pilot-debug", action="store_true")
+    sp.add_argument("--out", default="manifests/data_v1.json")
+    sp.set_defaults(func=_cmd_hash_data)
+
+    sp = sub.add_parser("verify-data")
+    sp.add_argument("--manifest", default="manifests/data_v1.json")
+    sp.add_argument("--operations", default=None)
+    sp.add_argument("--conditions", default=None)
+    sp.add_argument("--manipulation", default=None)
+    sp.set_defaults(func=_cmd_verify_data)
+
+    sp = sub.add_parser("smoke-test")
+    sp.add_argument("--checkpoint-root", required=True)
+    sp.add_argument("--mock", action="store_true")
+    sp.set_defaults(func=_cmd_smoke_test)
+
+    sp = sub.add_parser("plan-budget")
+    sp.add_argument("--remaining", type=float, required=True)
+    sp.set_defaults(func=_cmd_plan_budget)
     return p
 
 

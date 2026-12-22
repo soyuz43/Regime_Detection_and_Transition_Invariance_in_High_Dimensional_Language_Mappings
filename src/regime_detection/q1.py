@@ -284,13 +284,17 @@ def run_intervention_grid(
     arms_subset: Sequence[str] | None = None,
     progress: Any = None,
 ) -> dict[str, Any]:
-    """Execute the 120-cell intervention grid for one candidate (runs on a GPU).
+    """Execute the 120-cell intervention grid for one candidate on HF + hooks.
 
     ``train_activations`` are the training-group prompt activations used to
     calibrate the addition scale (shape [n_train, hidden] or [n_train, layers, hidden]).
-    The no_op arm is candidate-independent; callers testing several candidates
-    may reuse its counts instead of regenerating it.
+    Every arm including no_op is HF-native and runs through the same hook path;
+    the no-op arm is candidate-independent and its HF counts may be shared across
+    candidates. Never reuse vLLM behavioral p_R counts as the intervention baseline.
     """
+    if cfg.get("backends", {}).get("intervention", {}).get("no_op_hf_native") is not True:
+        raise ValueError("frozen backend split requires HF-native no-op intervention baseline")
+
     from .generation import run_condition_with_model
     from .interventions import intervention_arms
     from .schema import DEGRADED, OPERATIONAL
@@ -300,10 +304,20 @@ def run_intervention_grid(
     counts_by_arm: dict[str, dict[str, dict[str, int]]] = {}
     records: list[dict[str, Any]] = []
     cap = int(cfg["q1"]["intervention"]["cap_n"])
+    intervention_spec = cfg.get("backends", {}).get("intervention", {})
     for arm in use_arms:
         if arm not in arms:
             raise ValueError(f"unknown arm {arm!r}")
-        counts_by_arm[arm] = {}
+        counts_by_arm[arm] = {
+            "__meta__": {
+                "backend": intervention_spec.get("backend", "hf_transformers"),
+                "implementation": intervention_spec.get("implementation", "transformers_forward_hooks"),
+                "layer_set": cfg["q1"]["intervention"].get("primary_layers", "all"),
+                "decoding": dict(intervention_spec.get("decoding", {})),
+                "candidate": candidate_name,
+                "arm": arm,
+            }
+        }
         for c in conditions:
             res = run_condition_with_model(
                 subject,

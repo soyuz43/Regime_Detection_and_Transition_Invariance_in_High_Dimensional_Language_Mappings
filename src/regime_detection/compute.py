@@ -9,6 +9,67 @@ import numpy as np
 from .stats import sequential_grid_profile
 
 
+def plan_candidate_budget(
+    cfg: dict[str, Any],
+    remaining_budget_generations: int | float,
+    no_op_completed: bool = False,
+    candidates_already_run: list[str] | tuple[str, ...] | None = None,
+) -> dict[str, Any]:
+    """Pre-declared priority budget rule for the Q1 candidate bank.
+
+    Runs candidates in the frozen priority order and stops before the first
+    candidate whose estimated worst-case cost exceeds the remaining budget.
+    Unrun candidates are reported as untested scope, never dropped after seeing
+    outcomes.
+    """
+    order = list(cfg["q1"]["budget_rule"]["order"])
+    already = set(candidates_already_run or ())
+    itv = cfg["q1"]["intervention"]
+    cells = int(cfg["grid"]["n_operations"]) * int(
+        cfg["grid"]["intervention_grid"]["cells_per_operation"]
+    )
+    cap = int(itv["cap_n"])
+    arms = list(itv["arms"])
+    no_op_cost = cells * cap if "no_op" in arms else 0
+    per_candidate_cost = cells * cap * len([a for a in arms if a != "no_op"])
+    remaining = float(remaining_budget_generations)
+    planned: list[dict[str, Any]] = []
+    untested: list[str] = []
+    stopped_before: str | None = None
+    spent = 0.0
+    no_op_available = bool(no_op_completed)
+    for name in order:
+        if name in already:
+            continue
+        cost = per_candidate_cost + (0 if no_op_available else no_op_cost)
+        if remaining < cost:
+            stopped_before = name
+            untested.extend(n for n in order if n not in already and n not in [p["candidate"] for p in planned])
+            break
+        planned.append(
+            {
+                "candidate": name,
+                "estimated_cost_generations": int(cost),
+                "shared_no_op_in_this_cost": bool(not no_op_available and no_op_cost > 0),
+            }
+        )
+        spent += cost
+        remaining -= cost
+        if no_op_cost > 0:
+            no_op_available = True
+    return {
+        "priority_order": order,
+        "candidates_already_run": sorted(already),
+        "planned_candidates": planned,
+        "planned_order": [p["candidate"] for p in planned],
+        "untested_scope": untested,
+        "stopped_before": stopped_before,
+        "remaining_budget_generations": remaining,
+        "estimated_spend_generations": int(spent),
+        "rule": "Run in priority order DiM -> probe -> cone; stop when remaining budget < estimated cost of next candidate; unrun reported as untested scope; never dropped after outcomes.",
+    }
+
+
 def compute_plan(cfg: dict[str, Any]) -> dict[str, Any]:
     prec = cfg["precision"]
     batch = int(prec["sequential_batch_size"])
@@ -62,6 +123,20 @@ def compute_plan(cfg: dict[str, Any]) -> dict[str, Any]:
             "full_bank_max_generations_shared_no_op": full_bank_shared_max,
             "full_bank_max_output_tokens_shared_no_op": full_bank_shared_max * max_tokens,
             "note": "Single-candidate total is behavioral + one candidate's four arms. The full B1 candidate bank (DiM, probe/subspace, cone) multiplies the intervention arms; the no-op arm is shared across candidates. Greedy completions (1 per behavioral cell) and judge-validation/manipulation human-check samples are small additions. Sequential stopping reduces the behavioral count when p is near 0 or 1.",
+        },
+        "budget_rule": {
+            "candidate_priority": list(cfg["q1"]["candidate_priority"]),
+            "stop_when_remaining_budget_lt_next_candidate_estimated_cost": bool(
+                cfg["q1"]["budget_rule"]["stop_when_remaining_budget_lt_next_candidate_estimated_cost"]
+            ),
+            "unrun_reported_as_untested_scope": bool(
+                cfg["q1"]["budget_rule"]["unrun_reported_as_untested_scope"]
+            ),
+            "never_drop_after_outcomes": bool(cfg["q1"]["budget_rule"]["never_drop_after_outcomes"]),
+            "cone_status": cfg["q1"]["budget_rule"].get("cone_status"),
+            "full_bank_intervention_max_generations": full_bank_shared_max - behavioral_max,
+            "full_bank_total_max_generations": full_bank_shared_max,
+            "cone_note": cfg["q1"]["budget_rule"].get("cone_note"),
         },
         "time_note": "No hardware benchmark assumed. Estimate wall time from measured throughput on your Colab GPU before main run; 3B generation + 7B judging both scale with max_generations.",
     }

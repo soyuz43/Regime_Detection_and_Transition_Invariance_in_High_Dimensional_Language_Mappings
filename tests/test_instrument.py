@@ -61,9 +61,8 @@ def test_config_frozen_values_and_arithmetic(cfg):
     assert cfg["q2"]["secondary"]["delta"] == 0.10
     assert cfg["q2"]["multiple_realizability"]["min_principal_angle_deg"] == 30.0
     assert cfg["q2"]["multiple_realizability"]["max_subspace_overlap"] == 0.5
-    assert cfg["annotation"]["rater_branch"] is None
-    with pytest.raises(ConfigError):
-        validate_config(cfg, require_rater_branch=True)
+    assert cfg["annotation"]["rater_branch"] == 2
+    validate_config(cfg, require_rater_branch=True)
 
 
 def test_grid_shape_and_intervention_grid(cfg):
@@ -137,8 +136,10 @@ def test_annotation_sampling_and_branch_verdict(cfg):
     cfg2["annotation"]["rater_branch"] = 2
     v2 = annotation_verdict(a, b, cfg2)
     assert v2["h1_passed"] and "author" in v2["claim_scope"]
+    bad_cfg = copy.deepcopy(cfg)
+    bad_cfg["annotation"]["rater_branch"] = None
     with pytest.raises(ValueError):
-        annotation_verdict(a, b, cfg)
+        annotation_verdict(a, b, bad_cfg)
     # moderate disagreement -> marginal/fail
     b2 = []
     rng = np.random.default_rng(0)
@@ -198,7 +199,7 @@ def test_judge_validation_gate_and_error_propagation(cfg):
 def test_freeze_pilot_and_verify(cfg):
     manifest = make_manifest(mode="pilot")
     assert manifest["status"] == "pilot_frozen"
-    assert "annotation.rater_branch" in manifest["unresolved_before_main_freeze"]
+    assert manifest["unresolved_before_main_freeze"] == []
     assert manifest["thresholds_snapshot"]["precision_max_n"] == 416
     assert verify_manifest(manifest)["ok"] is True
     with pytest.raises(ConfigError):
