@@ -1,0 +1,28 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "regime-detection"
+version = "1.0.0"
+description = "Two-stage measurement program for behavioral regime validity and internal realization (Q0-Q2)."
+requires-python = ">=3.10"
+dependencies = [
+  "numpy>=1.24",
+  "scipy>=1.10",
+  "PyYAML>=6.0",
+]
+
+[project.optional-dependencies]
+model = [
+  "torch>=2.1",
+  "transformers>=4.44",
+  "accelerate>=0.30",
+]
+test = ["pytest>=7.0"]
+
+[project.scripts]
+regime-detection = "regime_detection.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]

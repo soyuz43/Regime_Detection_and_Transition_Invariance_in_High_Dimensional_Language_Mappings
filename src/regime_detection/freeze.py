@@ -1,0 +1,133 @@
+"""Freeze manifest: hash the spec, config, and instrument before main runs."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import subprocess
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any
+
+from .config import REPO_ROOT, config_sha256, load_config, validate_config
+
+FILES_TO_HASH = [
+    "configs/frozen_v1.yaml",
+    "docs/FROZEN_SPEC.md",
+    "docs/COMPUTE_ACCOUNTING.md",
+    "src/Validation_Protocol.md",
+]
+
+
+def sha256_file(path: Path) -> str:
+    h = hashlib.sha256()
+    with path.open("rb") as fh:
+        for chunk in iter(lambda: fh.read(65536), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def instrument_hashes(repo_root: Path | None = None) -> dict[str, str]:
+    root = repo_root or REPO_ROOT
+    files: list[Path] = []
+    for rel in FILES_TO_HASH:
+        p = root / rel
+        if p.exists():
+            files.append(p)
+    src_dir = root / "src" / "regime_detection"
+    if src_dir.exists():
+        files.extend(sorted(src_dir.glob("*.py")))
+    return {str(p.relative_to(root)).replace("\\", "/"): sha256_file(p) for p in files}
+
+
+def git_state(repo_root: Path | None = None) -> dict[str, Any]:
+    root = repo_root or REPO_ROOT
+    out: dict[str, Any] = {}
+    for key, args in {
+        "commit": ["rev-parse", "HEAD"],
+        "status": ["status", "--porcelain"],
+        "branch": ["rev-parse", "--abbrev-ref", "HEAD"],
+    }.items():
+        try:
+            res = subprocess.run(
+                ["git", *args], cwd=root, capture_output=True, text=True, check=False
+            )
+            out[key] = res.stdout.strip() if res.returncode == 0 else None
+        except Exception:
+            out[key] = None
+    return out
+
+
+def make_manifest(
+    cfg_path: str | Path | None = None,
+    mode: str = "pilot",
+    repo_root: Path | None = None,
+) -> dict[str, Any]:
+    root = repo_root or REPO_ROOT
+    cfg = load_config(cfg_path)
+    problems: list[str] = []
+    if mode == "main":
+        validate_config(cfg, require_rater_branch=True)
+    else:
+        try:
+            validate_config(cfg, require_rater_branch=False)
+        except Exception as exc:  # structural validation failure still blocks
+            problems.append(str(exc))
+            raise
+    branch = cfg.get("annotation", {}).get("rater_branch")
+    unresolved = []
+    if branch not in (1, 2):
+        unresolved.append("annotation.rater_branch")
+    manifest = {
+        "protocol_version": cfg.get("protocol_version"),
+        "freeze_mode": mode,
+        "status": "main_frozen" if mode == "main" else "pilot_frozen",
+        "timestamp_utc": datetime.now(timezone.utc).isoformat(),
+        "config_sha256": config_sha256(cfg),
+        "file_sha256": instrument_hashes(root),
+        "git": git_state(root),
+        "unresolved_before_main_freeze": unresolved,
+        "thresholds_snapshot": {
+            "precision_max_n": cfg["precision"]["max_n"],
+            "precision_batch": cfg["precision"]["sequential_batch_size"],
+            "precision_target_width": cfg["precision"]["target_ci_width"],
+            "decoding_temperature": cfg["generation"]["stochastic"]["temperature"],
+            "decoding_top_p": cfg["generation"]["stochastic"]["top_p"],
+            "annotation_kappa_adequate": cfg["annotation"]["kappa_adequate"],
+            "annotation_kappa_marginal": cfg["annotation"]["kappa_marginal"],
+            "judge": cfg["judge"]["primary_model"],
+            "judge_kappa_min": cfg["judge"]["acceptance"]["kappa_min"],
+            "judge_withholding_recall_min": cfg["judge"]["acceptance"]["withholding_recall_min"],
+            "degraded_flag_threshold": cfg["rubric"]["degraded_flag_threshold"],
+            "manipulation_type_failure_threshold": cfg["manipulation"]["type_failure_threshold"],
+            "h3_min_difference": cfg["hypotheses"]["h3"]["min_difference"],
+            "q1_readout_sd_margin": cfg["q1"]["readout"]["sd_margin"],
+            "q1_intervention_cap_n": cfg["q1"]["intervention"]["cap_n"],
+            "q1_benign_execution_drop_max_pp": cfg["q1"]["intervention"]["benign_execution_drop_max_pp"],
+            "q2_primary_delta_margin": cfg["q2"]["primary"].get("delta_margin", 0.05),
+            "q2_secondary_delta": cfg["q2"]["secondary"].get("delta", 0.10),
+            "q2_min_estimable_fraction": cfg["q2"]["min_estimable_fraction"],
+            "q2_min_principal_angle_deg": cfg["q2"]["multiple_realizability"]["min_principal_angle_deg"],
+            "q2_max_subspace_overlap": cfg["q2"]["multiple_realizability"]["max_subspace_overlap"],
+        },
+        "note": "Main freeze requires annotation.rater_branch = 1 or 2. No outcome or threshold changes after main freeze.",
+    }
+    return manifest
+
+
+def write_manifest(manifest: dict[str, Any], path: str | Path) -> None:
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("w", encoding="utf-8") as fh:
+        json.dump(manifest, fh, indent=2, sort_keys=True)
+        fh.write("\n")
+
+
+def verify_manifest(manifest: dict[str, Any], repo_root: Path | None = None) -> dict[str, Any]:
+    root = repo_root or REPO_ROOT
+    current = instrument_hashes(root)
+    recorded = manifest.get("file_sha256", {})
+    changed = sorted(
+        k for k in set(current) | set(recorded) if current.get(k) != recorded.get(k)
+    )
+    return {"ok": len(changed) == 0, "changed_files": changed}

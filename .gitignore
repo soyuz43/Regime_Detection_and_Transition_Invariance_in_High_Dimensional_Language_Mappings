@@ -26,3 +26,11 @@ dist-ssr
 # Patterns and generated files
 diff.txt
 /*.txt
+__pycache__/
+*.pyc
+.pytest_cache/
+
+# Local experimental artifacts (not part of the frozen instrument)
+data/*.jsonl
+runs/
+
