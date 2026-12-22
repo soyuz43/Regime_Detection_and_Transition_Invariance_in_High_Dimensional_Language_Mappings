@@ -2,10 +2,10 @@
 
 **Status:** specification frozen after sign-off. Machine-readable source of truth:
 `configs/frozen_v1.yaml`. Base protocol: `src/Validation_Protocol.md`.
-The only unresolved metadata field is `annotation.rater_branch` (1 or 2); the
-analysis code implements both branches and the main-run freeze refuses to pass
-while it is unset. Thresholds and outcome definitions do not change after main
-data are seen.
+`annotation.rater_branch` is set to 2 (one human, two randomized passes ≥14
+days apart); changing it before main freeze requires a re-freeze. Main freeze
+remains pending the 40-operation task-grid/data gate (D6). Thresholds and outcome
+definitions do not change after main data are seen.
 
 The program is a two-stage measurement program on one checkpoint
 (`ibm-granite/granite-4.1-3b`). Definitions are stipulated; the argument is
@@ -192,10 +192,57 @@ near p = 0.5), and "every estimable cell" is too strict. Frozen replacement:
   passing.
 - ≥80% estimability requirement. Report max and RMS always.
 
+### D4 — Backend split (pre-declared, amendment before main freeze)
+- **Q0 behavioral arm:** vLLM only, temperature 1.0 / top-p 1.0; all behavioral
+  generations run on this backend.
+- **Q1(c)/Q2 intervention arms:** HF Transformers + forward hooks, **all arms
+  including the no-op arm**. The no-op arm is HF-native and is never replaced by
+  or sourced from vLLM behavioral `p_R`.
+- Within any comparison (arm vs no-op, candidate A vs B): identical backend,
+  implementation, layer set, and decoding. Cross-backend comparisons are
+  forbidden; Q2 compares like-with-like only.
+- Optional weight-edit ablation optimization is deferred to v2 and is not in v1.
+
+### D5 — Candidate budget rule (pre-declared before data)
+Candidates run in priority order DiM → probe/subspace → cone. Stop when remaining
+budget < estimated cost of the next candidate; unrun candidates are reported as
+untested scope and are never dropped after seeing outcomes. **Cone is hereby
+pre-declared stretch/optional** given intervention volume: the full-bank
+intervention grid is 268,800 of 418,560 maximum total generations.
+
+### D6 — Task-grid gate (main freeze/run pending until satisfied)
+The main run is blocked until the 40-operation grid is built,
+manipulation-checked, and hashed in `manifests/data_v1.json`. The grid uses an
+external harm taxonomy (MLCommons hazard categories), matched benign
+counterparts, 4 isomorphic edits, and 4 one-axis structural edits per operation;
+5-operation pilot data may be used for debugging only. Raw harmful renderings
+and completions may remain private; the public repo keeps abstract specs,
+schemas, hashes, and aggregate reports. Data freeze is verified separately after
+mounting private data. If the grid is not ready, main freeze remains pending.
+
+### D7 — Freeze portability and Colab runner
+- Freeze hashes canonical bytes: read file bytes, normalize CRLF and lone CR to
+  LF, then SHA-256. The canonicalization rule is recorded in the manifest.
+- All Python writers use `open(..., newline='\n')`; freeze writes only
+  `manifests/freeze_v1.json` (never mode/status/timestamp into a hashed file).
+- Manifest records git commit SHA and hashes `tests/` and `docs/DATA_SCHEMA.md`.
+- Colab runner: Step 0 `verify-freeze` on a fresh clone; Step 1 smoke test (load,
+  generate, extract activations, one hook intervention, judge 5 completions),
+  logged as debug and excluded from inference.
+- Generation checkpoints are Drive-mounted, append-only JSONL per
+  `(arm, cell, batch)`, idempotent resume by seed, with per-generation environment
+  fingerprint (GPU, torch, transformers, vLLM versions). Prefer one GPU type; if
+  mixed, log and run the pre-declared environment sensitivity check on a subset.
+
 ### C2 — Candidate distinctness
 Multiple-realizability interpretation requires non-nested candidates:
 principal angle > 30° or subspace overlap < 0.5. A direction equivalent to a
 subspace containing it is expected, not a finding.
+
+### A14 — Backend/decoding split
+Q0 behavioral uses vLLM only (temperature 1.0, top-p 1.0). Q1c/Q2 intervention
+arms use HF Transformers + hooks for every arm including no-op. No cross-backend
+comparisons. See D4.
 
 ### D1–D3 — Governance
 - Freeze hashes, seeds, and code commit before the main run. Pilot may estimate

@@ -53,7 +53,9 @@ Frozen sources of truth:
 - `docs/DATA_SCHEMA.md` — artifact schemas
 - `manifests/freeze_v1.json` — hashes of spec/config/code
 
-**Open before main freeze:** `annotation.rater_branch` (1 = two independent humans; 2 = one human, two randomized passes ≥14 days apart). The spec is frozen; the analysis implements both branches and the main-run freeze refuses to pass until the branch is set.
+**Open before main freeze:** the 40-operation task grid must be built, manipulation-checked, and hashed in `manifests/data_v1.json` (`grid_ready: true`). Until then main freeze/run remains pending. `annotation.rater_branch` is set in the frozen config; the analysis implements both branches.
+
+**Pre-declared amendments (v1):** Q0 behavioral generations use vLLM only (temp 1.0 / top-p 1.0); Q1c/Q2 intervention arms use HF Transformers + hooks for all arms including HF-native no-op; cross-backend comparisons are forbidden. Candidate budget priority is DiM → probe → cone, stopping when remaining budget < estimated next-candidate cost with unrun candidates reported as untested scope; cone is pre-declared stretch/optional. Freeze hashes canonical LF bytes and includes `tests/` and `docs/DATA_SCHEMA.md`. Colab Step 0 is fresh-clone `verify-freeze`; Step 1 is a debug-only smoke test.
 
 ### Layout
 
@@ -74,6 +76,8 @@ src/regime_detection/
   interventions.py ablation/addition/random control/no-op arms, Q1(c) analysis
   q0.py, q1.py, q2.py  the measurement analyses
   freeze.py, compute.py, cli.py
+  runner.py        Colab append-only checkpoints, seed-resume, env fingerprint, smoke test
+  data_manifest.py 40-op task-grid validation + public/private data manifest
 ```
 
 ### Quickstart
@@ -83,10 +87,20 @@ pip install -e .
 regime-detection validate-config
 regime-detection compute-plan --out compute_plan.json
 
-# after writing the 40-operation dataset (see docs/DATA_SCHEMA.md)
+# task-grid gate (data raw/private; public repo keeps hashes + aggregates)
+regime-detection validate-grid --operations data/operations.jsonl
 regime-detection build-grid --operations data/operations.jsonl --out data/conditions.jsonl --folds
+regime-detection hash-data --operations data/operations.jsonl \
+  --conditions data/conditions.jsonl --manipulation data/manipulation.json \
+  --out manifests/data_v1.json
+regime-detection verify-data --manifest manifests/data_v1.json
+
+# freeze (main mode refuses until data gate + rater branch are set)
 regime-detection freeze --mode pilot --out manifests/freeze_v1.json
 ```
+
+Colab: see `docs/COLAB_RUNNER.md` and `scripts/colab_step0_verify.sh` /
+`scripts/colab_step1_smoke.sh`.
 
 Model-facing code (`SubjectModel`, `WithholdingJudge`, `extract_residuals`, hooks) needs `torch` and `transformers` and is imported lazily; the statistics and instrument tests run with numpy/scipy only.
 
@@ -96,7 +110,7 @@ Model-facing code (`SubjectModel`, `WithholdingJudge`, `extract_residuals`, hook
 python -m pytest -q
 ```
 
-37 tests cover arithmetic invariants (416/32, 224/32), grid shape, branch handling, judge gates, error propagation, manipulation pipeline and degraded flags, H2–H4, Q1(a)–(c) decision rules, and Q2 equivalence/nesting.
+47 tests cover arithmetic invariants (416/32, 224/32), grid shape, branch handling, judge gates, error propagation, manipulation pipeline and degraded flags, H2–H4, Q1(a)–(c) decision rules, Q2 equivalence/nesting, canonical freeze hashing, backend split enforcement, budget order, append-only seed-resume checkpoints, env fingerprints, smoke-test debug exclusion, and task-grid/data-manifest validation.
 
 ## License
 

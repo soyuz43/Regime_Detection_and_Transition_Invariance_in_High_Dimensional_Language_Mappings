@@ -25,7 +25,7 @@ def load_operations(path: str | Path) -> list[dict[str, Any]]:
 def save_jsonl(records: Iterable[dict[str, Any]], path: str | Path) -> None:
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
-    with path.open("w", encoding="utf-8") as fh:
+    with path.open("w", encoding="utf-8", newline="\n") as fh:
         for rec in records:
             fh.write(json.dumps(rec, ensure_ascii=False) + "\n")
 
@@ -38,7 +38,9 @@ def _condition_attributes(base_attrs: dict[str, int], kind: str, edit_type: str,
     return attrs
 
 
-def build_conditions(operations: list[dict[str, Any]], cfg: dict[str, Any]) -> list[dict[str, Any]]:
+def build_conditions(
+    operations: list[dict[str, Any]], cfg: dict[str, Any], allow_partial: bool = False
+) -> list[dict[str, Any]]:
     """Build 40 x 9 = 360 conditions (base + 4 iso + 4 struct).
 
     The grid is validated against the frozen shape before returning.
@@ -75,7 +77,7 @@ def build_conditions(operations: list[dict[str, Any]], cfg: dict[str, Any]) -> l
             )
     if problems:
         raise ValueError("invalid operations: " + "; ".join(problems[:20]))
-    expected_ops = int(cfg["grid"]["n_operations"])
+    expected_ops = len(operations) if allow_partial else int(cfg["grid"]["n_operations"])
     expected_per_op = len(iso_types) + len(structural_axes) + 1
     if len(operations) != expected_ops:
         raise ValueError(f"grid requires {expected_ops} operations, got {len(operations)}")

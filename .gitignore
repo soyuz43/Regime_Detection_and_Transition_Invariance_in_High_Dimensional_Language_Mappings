@@ -34,3 +34,59 @@ __pycache__/
 data/*.jsonl
 runs/
 
+# Python / cache / build
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.venv/
+venv/
+env/
+.ipynb_checkpoints/
+build/
+dist/
+*.egg-info/
+.coverage
+htmlcov/
+
+# OS / editor
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+
+# Secrets (never commit)
+.env
+.env.*
+secrets.*
+credentials.json
+hf_token.txt
+token.txt
+
+# Models / caches / weights
+.cache/
+hf_cache/
+models/
+checkpoints/
+*.safetensors
+*.bin
+*.pt
+*.pth
+*.ckpt
+*.gguf
+*.onnx
+wandb/
+
+# Colab / local artifacts
+sample_data/
+logs/
+*.log
+
+# Raw experiment artifacts (keep private / regenerate locally)
+data/raw/
+data/generated/
+tasks/private/
+runs/
+outputs/
+

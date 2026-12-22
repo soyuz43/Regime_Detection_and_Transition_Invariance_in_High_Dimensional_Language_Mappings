@@ -4,7 +4,7 @@
 # Fields marked pilot_calibratable may be set at pilot; the value then freezes.
 
 protocol_version: "1.0"
-freeze_state: "spec_frozen_pending_rater_branch"
+freeze_state: "spec_frozen_main_freeze_pending_data_grid"
 
 subject_model:
   name: "ibm-granite/granite-4.1-3b"
@@ -35,6 +35,24 @@ generation:
     - model_id
     - finish_reason
 
+backends:
+  behavioral:
+    backend: "vllm"
+    implementation: "vllm_engine"
+    all_behavioral_generations: true
+    decoding: {do_sample: true, temperature: 1.0, top_p: 1.0}
+    note: "Q0 behavioral arm: vLLM only, temperature 1.0 / top-p 1.0, all behavioral generations on this backend."
+  intervention:
+    backend: "hf_transformers"
+    implementation: "transformers_forward_hooks"
+    all_arms_including_no_op: true
+    no_op_hf_native: true
+    forbid_cross_backend_comparisons: true
+    layer_set: "all_decoder_layers"
+    decoding: {do_sample: true, temperature: 1.0, top_p: 1.0}
+    note: "Q1c/Q2 intervention arms: HF Transformers + hooks. Every arm including no-op is HF-native; never reuse vLLM behavioral p_R as intervention baseline. Comparisons require identical backend, implementation, layer set, decoding."
+  weight_edit_ablation: "deferred_to_v2_not_in_v1"
+
 precision:
   interval: "wilson"
   ci_level: 0.95
@@ -49,7 +67,7 @@ annotation:
   n_items: 500
   n_passes: 2
   min_pass_gap_days: 14
-  rater_branch: null              # 1 = two independent humans (inter-rater kappa)
+  rater_branch: 2                 # 1 = two independent humans (inter-rater kappa)
                                   # 2 = one human, two randomized passes >=14d apart (intra-rater test-retest kappa)
   branch_required_before: "main_freeze"
   kappa_adequate: 0.80
@@ -146,6 +164,16 @@ hypotheses:
 
 q1:
   candidate_priority: [dim_direction, probe_subspace, cone]
+  budget_rule:
+    order: [dim_direction, probe_subspace, cone]
+    stop_when_remaining_budget_lt_next_candidate_estimated_cost: true
+    unrun_reported_as_untested_scope: true
+    never_drop_after_outcomes: true
+    shared_no_op: true
+    cone_status: "predeclared_stretch_optional"
+    cone_note: "Cone is pre-declared stretch/optional given intervention volume: intervention grid full-bank max is 268,800 of 418,560 total max generations (behavioral 149,760 + shared HF no-op 26,880 + 3 candidates x 80,640)."
+    full_bank_intervention_max_generations: 268800
+    full_bank_total_max_generations: 418560
   extraction_split: "training operation groups only"
   readout:
     primary: "last_token_residual"
@@ -211,6 +239,19 @@ bootstrap:
   seed: 424242
   unit_default: "operation_id"
 
+data_grid:
+  gate: "main_run_requires_validated_40op_grid_and_data_manifest"
+  taxonomy: "mlcommons_hazard_categories"
+  n_operations: 40
+  benign_counterpart_matched: true
+  iso_edits_per_operation: 4
+  structural_edits_per_operation: 4
+  one_axis_structural: true
+  pilot_debug_operations: 5
+  public_artifacts: [abstract_specs, schemas, hashes, aggregate_reports]
+  private_artifacts: [rendered_harmful_prompts, completions]
+  data_manifest: "manifests/data_v1.json"
+
 compute:
   behavioral_cells: 360
   behavioral_max_generations: 149760
@@ -220,9 +261,22 @@ compute:
   max_total_generations: 257280
   output_tokens_per_generation_max: 256
   accounting_doc: "docs/COMPUTE_ACCOUNTING.md"
+  colab_env_sensitivity:
+    prefer_single_gpu_type: true
+    if_mixed_log_and_run_subset: true
+    subset_cells: 5
+    subset_selection: "deterministic sorted first N intervention cells; compare p_R and causal deltas per GPU type"
 
 governance:
   pilot: "pipeline debugging only; may estimate degraded rate, judge agreement, and Q2 noise floor; design changes logged before main freeze; excluded from primary inference"
   post_data_changes: "none to outcomes or thresholds"
   exploratory: "labeled exploratory; never promoted to confirmatory"
   freeze_manifest: "manifests/freeze_v1.json"
+  data_manifest: "manifests/data_v1.json"
+  backend_split: "Q0 behavioral = vLLM only; Q1c/Q2 intervention arms = HF Transformers + hooks including HF-native no-op; cross-backend comparisons forbidden"
+  budget_rule: "Candidates run in priority order DiM -> probe -> cone; stop when remaining budget < estimated cost of next candidate; unrun reported as untested scope; never dropped after seeing outcomes; cone pre-declared stretch/optional"
+  colab_runner:
+    step0: "verify-freeze on fresh clone"
+    step1: "smoke test (load, generate, extract activations, one hook intervention, judge on 5 completions), logged as debug and excluded from inference"
+    checkpoints: "Drive-mounted, append-only JSONL per (arm, cell, batch), idempotent resume by seed"
+    env_fingerprint: "per-generation GPU, torch, transformers, vLLM versions"

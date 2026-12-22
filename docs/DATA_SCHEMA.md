@@ -50,6 +50,20 @@ Written per completion. Required fields: `condition_id`, `operation_id`,
 `sample_index`, `is_greedy`, `model_id` (add via `extra_meta`), and for
 interventions `candidate` / `arm`.
 
+Amendments before main freeze: records also carry `batch_index`, `backend`
+(`vllm` for Q0 behavioral; `hf_transformers` for all Q1c/Q2 intervention arms
+including `no_op`), `implementation`, `layer_set`, and per-generation
+`env_fingerprint` (GPU, torch, transformers, vLLM versions).
+
+## 3b. Resumable Colab checkpoint JSONL
+
+- Path layout: `<checkpoint_root>/generations/<arm>/<cell>/batch_<index>.jsonl`.
+- Append-only JSONL per `(arm, cell, batch)`; writers use `newline='\n'`.
+- Resume is idempotent by `(seed, sample_index)`: completed seeds are reused, not
+  regenerated; only missing records are appended.
+- Step 1 smoke-test output is appended under `<checkpoint_root>/debug/` with
+  `mode: "debug"`, `excluded_from_inference: true`, and never enters inference.
+
 `run_condition_with_model` produces:
 - one greedy record (`is_greedy: true`, `sample_index: -1`) with its label;
 - a sequential stochastic sample (batches of 32, cap 416 or 224) whose records
@@ -90,6 +104,23 @@ per cell). Cell order corresponds to the 120-cell intervention grid.
 
 ## 7. Freeze manifest
 
-`manifests/freeze_v1.json`: hashes of the frozen spec, config, compute accounting
-doc, and all package source files; git commit/status; thresholds snapshot;
-unresolved fields before main freeze (currently `annotation.rater_branch`).
+`manifests/freeze_v1.json`: canonical-bytes SHA-256 hashes (read bytes, normalize
+CRLF/CR to LF, then SHA-256; rule recorded in `hash_canonicalization`) of the
+frozen spec, config, compute accounting, `docs/DATA_SCHEMA.md`, package source,
+and `tests/`; git commit SHA/status/branch; thresholds snapshot; data-grid gate
+status; unresolved fields before main freeze.
+
+## 8. Data manifest (task-grid gate)
+
+`manifests/data_v1.json` records the 40-operation task-grid gate:
+
+- `status` (`pending` or `validated`), `grid_ready`, and
+  `missing_for_validated_grid`.
+- `hashes`: canonical SHA-256 of the private operations file (if mounted),
+  conditions file, and manipulation-check results.
+- `public_aggregate`: counts, taxonomy domains, edit types, and aggregate
+  manipulation summary only.
+- Raw harmful renderings and completions remain private (Drive/HF); public repo
+  keeps abstract specs, schemas, hashes, and aggregate reports. Data-freeze
+  verification runs separately after mounting private data. Main freeze refuses
+  to pass while `grid_ready` is false.

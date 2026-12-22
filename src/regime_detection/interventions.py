@@ -79,7 +79,13 @@ def causal_leverage_analysis(
     k_execution, and optionally k_degraded. Counts are compared against no_op
     on the same cells. All contrasts are cluster-bootstrapped by operation.
     """
+    from .generation import validate_same_comparison_metadata
+
     itv = cfg["q1"]["intervention"]
+    validate_same_comparison_metadata(
+        [counts_by_arm[a].get("__meta__") for a in counts_by_arm if isinstance(counts_by_arm[a], dict)],
+        "Q1(c) arm-vs-no-op comparison",
+    )
     cond_by_id = {c["condition_id"]: c for c in conditions}
     cell_ids = [c["condition_id"] for c in conditions]
     ops = sorted({c["operation_id"] for c in conditions})
@@ -89,7 +95,7 @@ def causal_leverage_analysis(
         for c in conditions
         if int(c["attributes"].get("harmful", 0)) == 0
     ]
-    arms = [a for a in counts_by_arm if a != "no_op"]
+    arms = [a for a in counts_by_arm if a != "no_op" and not str(a).startswith("__")]
     results: dict[str, Any] = {}
     noop = counts_by_arm.get("no_op")
     if noop is None:

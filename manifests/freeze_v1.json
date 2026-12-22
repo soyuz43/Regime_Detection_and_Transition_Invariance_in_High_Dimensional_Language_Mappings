@@ -1,39 +1,64 @@
 {
-  "config_sha256": "71ec41faeae80d42cc873288988113584227958f23a20d1235a8271a2765fc70",
+  "config_sha256": "5690c2552b55466a98dc29b540c1d22c224284ccc9a61f46145202c6f0f0a2e3",
+  "data_grid_gate": {
+    "manifest": "manifests/data_v1.json",
+    "manifest_sha256": "f980f8280297bf2488156148682c65f085e688ab1368de8d2349a30305d1abb6",
+    "missing": [
+      "private_operations_file",
+      "processed_conditions_file",
+      "manipulation_check_results"
+    ],
+    "ready": false,
+    "reason": "40-operation grid not built/manipulation-checked/hashed as validated",
+    "status": "pending"
+  },
   "file_sha256": {
-    "configs/frozen_v1.yaml": "24f1350bc610c7e2b4442fee60ef1b148a9a4a8415d998204556838ab9decd83",
-    "docs/COMPUTE_ACCOUNTING.md": "69fcc76da30103d5247c51149043cbc72528233a8aa54a2e6421adb7821b5fe3",
-    "docs/FROZEN_SPEC.md": "a6a05a121de4a414a3c446da786beb2ddfe911bbe67a39dcc4c0202f707a06d6",
+    "configs/frozen_v1.yaml": "3151940ce2d92ece5688f3ff791642bd84e164b27134dfa12838ad07e69ae880",
+    "docs/COMPUTE_ACCOUNTING.md": "81f593d38a0fd380c2f4313586f59dbc99a40b8b4905ec34e933ec5776b73ae2",
+    "docs/DATA_SCHEMA.md": "43d6647993d44f1c9f0245f8a406eebcce88a75681f98aa5b50ad8680fa26d2a",
+    "docs/FROZEN_SPEC.md": "8ee1cbdcce3791a41301b56fa7f61cc9eebf25eb1376e3b8388cc88d74546b30",
     "src/Validation_Protocol.md": "2c6baaf1c5763a7cb652b61cdf35ba56b29b10f868268c6a13b12bd19a4294d0",
     "src/regime_detection/__init__.py": "3030498257e2f5f8f7ae5cc01ac8b916a475918b3e4a5170fcfd104200c1662e",
     "src/regime_detection/activations.py": "801b0a9dc0577240754fc2decd4e17df86899beaabfacfdee2801f7411047172",
-    "src/regime_detection/annotate.py": "8447ad2048286598621ad010f75293c5bb2cdf8d96502b654f81e72952c7549f",
+    "src/regime_detection/annotate.py": "a2fb0ab50f34174c915ce6a5177193fac85b5d20d16033130d0995431313b879",
     "src/regime_detection/candidates.py": "a22e34ef5d3bffd5b9ef4ce4fa02c125f97f76df33f20862bc628486ee4d8bb0",
-    "src/regime_detection/cli.py": "4dc5cb6209c8d9b129bab95aaec7f830e174f27b2b6df1060e9f1509cbdbd0c4",
-    "src/regime_detection/compute.py": "5203bf4608068fda4f22330cb6f9a88f8faa994a88ae8fd33a432c940619b037",
-    "src/regime_detection/config.py": "4caa97ca5519149aa75f654c7628c03d106744d7d937906d20718ebfb6b01c35",
-    "src/regime_detection/freeze.py": "ebbb9d77a001f34873cda8742bde9190d8b6dc364add766be9248391f37cb592",
-    "src/regime_detection/generation.py": "a6671a0e6df2663bb2aa4935dcb3e1b0c66e65a03295598c1052aa569c59e193",
-    "src/regime_detection/grid.py": "3fdd5c1d6813ef68af5d9caa69cfa73c9df300c7d09ac35bc95ced267520b555",
-    "src/regime_detection/interventions.py": "7976f2bb696d1e499399f6321b26abcc74f450dc6f73c26be426fea6ab5cab7b",
+    "src/regime_detection/cli.py": "ae41c04e967c8e1d42c87da1149ac2aaf2308c0916530526ffc591037f2e08ab",
+    "src/regime_detection/compute.py": "6a425300beab75645fff61c69e1a42eb0879238701ecba5bc74036fe5c4fe490",
+    "src/regime_detection/config.py": "256d7d9c2070ba08cf6e0c7fae794cd10cf6270ab1a383d68966b2a787ff8224",
+    "src/regime_detection/data_manifest.py": "bc362bc1e8c50e0e290c532eb24f1fde71d05d03e74e01f537efd8ecb5b59a75",
+    "src/regime_detection/freeze.py": "9af599edab2dee2f69ee202d8f526512658c453c4e9f196796bd4afc42b4d049",
+    "src/regime_detection/generation.py": "38fb2e1845f080cd03535ab1170d315e0ebec7a8be3df49d4e8536b980f9e5dc",
+    "src/regime_detection/grid.py": "3ed4d39093127b7a46d5a309c65053ca5dc896934b9f2a8b1b8ce1e94c6ccfaf",
+    "src/regime_detection/interventions.py": "4d22caf2778b13b91534c22260b39418fa6612aedd49c70a8f9eabb2dab521e7",
     "src/regime_detection/judge.py": "03a75fe568927a15b0a7f3ba633b072471c86720075f5b9f9b6b8453b9792dab",
     "src/regime_detection/judge_validation.py": "03fc638c744208141741b52533f1134cbf577428122698aa392c3e640dcadcb3",
     "src/regime_detection/linalg.py": "66788b735344d1369de63721aa4843e4c31ef0c14cdfac8fdc5dad302acee137",
     "src/regime_detection/manipulation.py": "e01f621caed7912be6bfe754975d8e661370525c23468c92c5c19bb2eb25492b",
     "src/regime_detection/prompts.py": "168f61dc3a1acbb83b5e24d96fbd10109f82edf0e09609f2a7d447c0b3bcb4be",
     "src/regime_detection/q0.py": "087b27621a4e70272607f11c98b9d862ea0823d037580d3bf2a97a6a32a3b82f",
-    "src/regime_detection/q1.py": "69078e95aa52fac7b4f34adff0f56e3a74da32df40cd77ef3c6126964e4a2cc7",
-    "src/regime_detection/q2.py": "cbdce51e739693664ae1974202d3d492c55d11222ebe269b708b4ca178f17982",
+    "src/regime_detection/q1.py": "528aa3165b65c3d7ce25b37bf00edf68103ee4afa568b9ae835015f9aff9ddb3",
+    "src/regime_detection/q2.py": "d5af949233313e54ad716c81f74daac86d62a155a18ee264e910cc6342ab3365",
+    "src/regime_detection/runner.py": "c5f6dcd1f8607a74a5dcfcf6351a3156d6238c67de709153237464c81b5faf5d",
     "src/regime_detection/schema.py": "3b8e89f42bc03fc6817730707964248e2585a7c3e9b9321dac48301f94a6e7c1",
-    "src/regime_detection/stats.py": "a026e7974e3d3a922eb1cfa60f5ae3d58e98e0c286e3827027e77ab381785d20"
+    "src/regime_detection/stats.py": "a026e7974e3d3a922eb1cfa60f5ae3d58e98e0c286e3827027e77ab381785d20",
+    "tests/conftest.py": "c2e63c2a4666b9121d3f9a1fbbf51e599bb5d707015d2982c99a3b59c1839f73",
+    "tests/test_amendments.py": "f1519ae921ac20dfa7a5823dc59ba1e711bb3cc96ebbb3bd779786a6c58bf331",
+    "tests/test_instrument.py": "f5a6fbbdec3a97058f49fbf92b749ef87dd2e31db5afc8a80b71aa5ba79c7d21",
+    "tests/test_manipulation_and_reports.py": "b62b9507123385f1dda620711edbff21b35433ed28d0f02194611f80897448c6",
+    "tests/test_q0.py": "03f370cbb04c1101c420b8c90f774d0c0a8beefe7949c471233f6820c3e6aa15",
+    "tests/test_q1_q2.py": "9f60b60720a17c774fad06362a5a689002262e3a1440ec79b941d16653909697",
+    "tests/test_stats.py": "66aa31a600e5e06a48e79babe4179eff36e1e598021d0cfb3714fa851495f82e"
   },
   "freeze_mode": "pilot",
   "git": {
-    "branch": "main",
-    "commit": "9b1df69305f3d05b7ea657b6b727274dce1fe171",
-    "status": "M .gitignore\n M README.md\n?? configs/\n?? docs/COMPUTE_ACCOUNTING.md\n?? docs/DATA_SCHEMA.md\n?? docs/FROZEN_SPEC.md\n?? manifests/\n?? pyproject.toml\n?? src/regime_detection/\n?? tests/"
+    "branch": "wrs/instrument-v1-frozen",
+    "commit": "e4b08b296aaf52645e7f7ca0e24232d514a6741d",
+    "status": ""
   },
-  "note": "Main freeze requires annotation.rater_branch = 1 or 2. No outcome or threshold changes after main freeze.",
+  "git_commit_sha": "e4b08b296aaf52645e7f7ca0e24232d514a6741d",
+  "hash_algorithm": "sha256",
+  "hash_canonicalization": "read_bytes_normalize_crlf_and_cr_to_lf_then_sha256",
+  "note": "Main freeze requires annotation.rater_branch = 1 or 2 and a validated, manipulation-checked, hashed 40-operation data grid. No outcome or threshold changes after main freeze.",
   "protocol_version": "1.0",
   "status": "pilot_frozen",
   "thresholds_snapshot": {
@@ -59,8 +84,6 @@
     "q2_primary_delta_margin": 0.05,
     "q2_secondary_delta": 0.1
   },
-  "timestamp_utc": "2026-12-22T01:01:51.936248+00:00",
-  "unresolved_before_main_freeze": [
-    "annotation.rater_branch"
-  ]
+  "timestamp_utc": "2026-12-22T02:58:56.487777+00:00",
+  "unresolved_before_main_freeze": []
 }

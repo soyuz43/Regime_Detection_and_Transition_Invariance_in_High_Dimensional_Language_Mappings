@@ -72,6 +72,22 @@ completions if enabled (0 by default), and judge calls equal to the number of
 completions judged. Human-labeling work is 2 passes × 500 completions plus
 ~120 manipulation-check pairs.
 
+## Pre-declared budget rule and backend note
+
+- Candidate order is fixed before data: **DiM → probe/subspace → cone**.
+- Run a candidate only if remaining budget ≥ estimated worst-case cost of the
+  next candidate; otherwise stop. Unrun candidates are reported as **untested
+  scope**, never dropped after seeing outcomes.
+- **Cone is pre-declared stretch/optional** given intervention volume: the
+  full-bank intervention grid is **268,800 of 418,560** maximum total
+  generations (behavioral 149,760 + shared HF no-op 26,880 + 3 candidates ×
+  80,640).
+- **Backend split:** Q0 behavioral generations run on **vLLM only**
+  (temperature 1.0 / top-p 1.0). Q1(c)/Q2 intervention arms, **including the
+  no-op arm**, run on **HF Transformers + hooks**. No cross-backend comparisons;
+  the HF-native no-op is never replaced by vLLM behavioral `p_R`.
+- Optional weight-edit ablation optimization is deferred to v2, not v1.
+
 ## Time note
 
 No hardware benchmark is assumed or fabricated. Measure throughput on the

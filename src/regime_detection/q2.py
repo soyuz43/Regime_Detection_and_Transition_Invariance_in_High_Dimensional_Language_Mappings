@@ -128,7 +128,16 @@ def q2_report(
     ``surviving`` maps candidate name -> Candidate (with .basis).
     ``counts_by_candidate_arm[cand][arm][condition_id]`` has k,n.
     """
+    from .generation import validate_same_comparison_metadata
+
     names = sorted(surviving)
+    validate_same_comparison_metadata(
+        [
+            counts_by_candidate_arm.get(name, {}).get(arm, {}).get("__meta__")
+            for name in names
+        ],
+        "Q2 like-with-like candidate comparison",
+    )
     if len(names) < 2:
         return {
             "q2_status": "untestable_scope",
