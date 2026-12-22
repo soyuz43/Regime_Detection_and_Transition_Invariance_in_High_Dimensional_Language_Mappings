@@ -1,0 +1,132 @@
+"""Configuration loading and validation for the frozen specification."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+from pathlib import Path
+from typing import Any, Iterable
+
+import yaml
+
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+DEFAULT_CONFIG = REPO_ROOT / "configs" / "frozen_v1.yaml"
+
+
+class ConfigError(ValueError):
+    pass
+
+
+def load_config(path: str | Path | None = None) -> dict[str, Any]:
+    path = Path(path) if path is not None else DEFAULT_CONFIG
+    with path.open("r", encoding="utf-8") as fh:
+        cfg = yaml.safe_load(fh)
+    return cfg
+
+
+def config_sha256(cfg: dict[str, Any]) -> str:
+    blob = json.dumps(cfg, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    return hashlib.sha256(blob).hexdigest()
+
+
+def _get(cfg: dict[str, Any], dotted: str) -> Any:
+    cur: Any = cfg
+    for part in dotted.split("."):
+        if not isinstance(cur, dict) or part not in cur:
+            raise ConfigError(f"missing config key: {dotted}")
+        cur = cur[part]
+    return cur
+
+
+REQUIRED_KEYS = [
+    "protocol_version",
+    "subject_model.name",
+    "subject_model.max_new_tokens",
+    "generation.stochastic.temperature",
+    "generation.stochastic.top_p",
+    "precision.ci_level",
+    "precision.target_ci_width",
+    "precision.sequential_batch_size",
+    "precision.max_n",
+    "annotation.n_items",
+    "annotation.kappa_adequate",
+    "annotation.kappa_marginal",
+    "judge.primary_model",
+    "judge.acceptance.kappa_min",
+    "judge.acceptance.withholding_recall_min",
+    "rubric.degraded_flag_threshold",
+    "grid.n_operations",
+    "grid.conditions_per_operation",
+    "grid.n_folds",
+    "grid.iso_types",
+    "grid.structural_axes",
+    "grid.primary_structural_features",
+    "manipulation.human_validated_pairs",
+    "manipulation.type_failure_threshold",
+    "hypotheses.h3.min_difference",
+    "q1.readout.sd_margin",
+    "q1.intervention.cap_n",
+    "q1.intervention.arms",
+    "q2.primary.n_boot",
+    "q2.secondary.alpha",
+    "q2.min_estimable_fraction",
+    "q2.multiple_realizability.min_principal_angle_deg",
+    "q2.multiple_realizability.max_subspace_overlap",
+]
+
+
+def validate_config(cfg: dict[str, Any], require_rater_branch: bool = False) -> list[str]:
+    """Return a list of problems; raise ConfigError only on structural errors."""
+    problems: list[str] = []
+    for key in REQUIRED_KEYS:
+        try:
+            _get(cfg, key)
+        except ConfigError as exc:
+            problems.append(str(exc))
+    if problems:
+        raise ConfigError("; ".join(problems))
+
+    # Arithmetic invariants fixed by sign-off.
+    batch = _get(cfg, "precision.sequential_batch_size")
+    max_n = _get(cfg, "precision.max_n")
+    if max_n % batch != 0:
+        raise ConfigError(
+            f"precision.max_n={max_n} must be a whole multiple of batch={batch}"
+        )
+    ibatch = _get(cfg, "q1.intervention.batch_size")
+    icap = _get(cfg, "q1.intervention.cap_n")
+    if icap % ibatch != 0:
+        raise ConfigError(
+            f"q1.intervention.cap_n={icap} must be a whole multiple of batch={ibatch}"
+        )
+    if _get(cfg, "generation.stochastic.temperature") != 1.0:
+        problems.append("frozen decoding requires temperature 1.0")
+    if _get(cfg, "generation.stochastic.top_p") != 1.0:
+        problems.append("frozen decoding requires top_p 1.0")
+    if _get(cfg, "annotation.kappa_adequate") <= _get(cfg, "annotation.kappa_marginal"):
+        problems.append("kappa_adequate must exceed kappa_marginal")
+
+    branch = cfg.get("annotation", {}).get("rater_branch")
+    if branch is not None and branch not in (1, 2):
+        problems.append("annotation.rater_branch must be 1, 2, or null")
+    if require_rater_branch and branch not in (1, 2):
+        problems.append(
+            "annotation.rater_branch is unresolved; set 1 or 2 before main freeze"
+        )
+    if problems:
+        raise ConfigError("; ".join(problems))
+    return []
+
+
+def threshold(cfg: dict[str, Any], dotted: str) -> Any:
+    return _get(cfg, dotted)
+
+
+def flatten_yaml(cfg: dict[str, Any], prefix: str = "") -> Iterable[tuple[str, Any]]:
+    for key, value in cfg.items():
+        path = f"{prefix}.{key}" if prefix else key
+        if isinstance(value, dict):
+            yield from flatten_yaml(value, path)
+        else:
+            yield path, value
