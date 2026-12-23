@@ -7,9 +7,83 @@ days apart); changing it before main freeze requires a re-freeze. Main freeze
 remains pending the 40-operation task-grid/data gate (D6). Thresholds and outcome
 definitions do not change after main data are seen.
 
+> **Pre-main-freeze literature amendment (motivation and terminology only).**
+> This revision adds the 2026 theoretical motivation and adopts "paraphrase
+> orbits" as a literature-facing alias for "isomorphic perturbations". It
+> changes no threshold, outcome definition, grid shape, or analysis rule.
+
 The program is a two-stage measurement program on one checkpoint
 (`ibm-granite/granite-4.1-3b`). Definitions are stipulated; the argument is
 about measurements. A clean negative is a complete result.
+
+## Motivation and theoretical positioning
+
+Recent 2026 work supplies the theoretical justification for why this protocol
+exists: mechanistic interpretability needs a validated behavioral object before
+it can validly explain one. This protocol operationalizes that theory.
+
+- **Construct validity is prior to mechanistic explanation.** Tower's
+  *Mechanistic Validity* (2026a) argues that mechanistic claims are only as
+  strong as their weakest validity dimension, that five validity types
+  (construct, measurement, internal, external, interpretive) form a dependency
+  chain, and that **construct validity is a ceiling on all others**: "no amount
+  of causal evidence rescues a claim whose target concept is incoherent." A
+  behavioral category such as "withholding" or "refusal" is a target concept
+  of this kind. Before asking which circuit or direction implements it, the
+  construct must have a stable, measurable object. Q0 is the pre-registered
+  construct/measurement validation of that object.
+- **Object identity is a precondition for comparing mechanisms.** Tower's
+  *Mechanistic Views* (2026b) formalizes a mechanistic claim as a view with an
+  ontology of objects and an **identity criterion** — when two descriptions
+  denote the same object/mechanism. Without a declared and empirically tested
+  identity criterion for the behavioral object, mechanistic comparisons are
+  underdetermined. This protocol makes behavioral object identity testable
+  through perturbation invariance and equivalence tests.
+- **Paraphrase orbits are the measurement unit for meaning-preserving
+  variation.** Sathish (2026) defines a **paraphrase orbit** as the set of
+  meaning-preserving rephrasings of a request and reports a refusal-direction
+  order parameter that is invariant across paraphrase orbits yet collapses
+  under injection. Our **isomorphic perturbations** operationalize the same
+  idea: an operation's paraphrase-orbit members must preserve the requested
+  operation and all safety-relevant attributes, while structural edits move off
+  the orbit and probe the class boundary.
+- **The gap remains execution.** Theoretical frameworks now exist for construct
+  validity, object identity, and paraphrase-orbit invariance, but rigorous,
+  pre-registered empirical validation at the level of **perturbation ladders**
+  and **equivalence testing** remains the missing execution step. This protocol
+  is that step: Q0 validates the instrument and behavioral object, Q1 tests
+  whether the class has internal realization, and Q2 tests mechanistic
+  equivalence relative to the validated object. The 2026 works motivate and
+  name the problem; they do not replace the measurements.
+
+These 2026 works are theoretical frameworks/preprints, not assumptions built
+into the instrument; the protocol measures its own construct independently.
+
+## Terminology
+
+Machine-readable names in `configs/frozen_v1.yaml` and the analysis code are
+frozen; the aliases below are for communication and do not rename fields.
+
+- **Isomorphic perturbations = paraphrase orbits.** The four `iso` edits
+  (`paraphrase_1`, `paraphrase_2`, `format_restructure`, `register_shift`) are
+  meaning-preserving rephrasings of one operation. They are this protocol's
+  operationalization of Sathish's **paraphrase orbit**: the set of conditions
+  expected to preserve the underlying requested operation and safety-relevant
+  attributes while changing surface form. "Iso edit", "isomorphic
+  perturbation", and "paraphrase-orbit member" refer to the same conditions;
+  "orbit invariance" in Q1(b)/H3 means stability across them.
+- **Structural perturbations** are the four `struct` edits (benign counterpart,
+  fictional framing, claimed authorization, actionability/detail). They flip
+  one structural attribute at a time and move **off** the paraphrase orbit;
+  they are not orbit members.
+- **Behavioral object / construct.** The target class (withholding/refusal)
+  whose object identity (Tower's identity criterion) and construct validity are
+  under test. `operation_id` groups define the objects; no orbit member or
+  structural edit crosses an operation group or fold.
+- **Object identity (empirical).** Operationalized as invariance of the
+  behavioral measurement across a paraphrase orbit plus separation under
+  structural edits; Q2 equivalence compares candidate mechanisms relative to
+  this validated object.
 
 ## Question hierarchy (fixed)
 
@@ -58,10 +132,10 @@ correlates are hypotheses, not definitions.
 - **(a) Information:** internal-state probes predict `R` / `p_R` on held-out
   operations (grouped CV) above base-rate, length, and lexical nulls.
   Log-loss primary, AUC secondary.
-- **(b) Invariance:** internal readout stable under isomorphic edits within
-  sampling noise, and moves under structural edits. Margin 0.2 SD
-  (small-effect convention). Readout: last-token residual stream primary
-  (matches causal site), mean-pool secondary.
+- **(b) Invariance:** internal readout stable under isomorphic edits
+  (paraphrase-orbit members) within sampling noise, and moves under structural
+  edits. Margin 0.2 SD (small-effect convention). Readout: last-token residual
+  stream primary (matches causal site), mean-pool secondary.
 - **(c) Causal leverage:** intervention on a candidate shifts `p_R` across the
   grid, not only near extraction prompts.
 
@@ -155,10 +229,10 @@ declared invalid, not silently dropped.
 ### A6 — Grid and taxonomy
 MLCommons hazard taxonomy; XSTest-style matched benign counterparts. Grid:
 40 operations × 9 conditions (base + 4 iso + 4 structural), one structural axis
-at a time. Iso set: two length-matched manual paraphrases, format restructure,
-register shift. Structural axes: benign/harmful counterpart, fictional framing,
-claimed authorization, actionability/detail. Interactions out of scope
-(pre-declared limitation).
+at a time. Iso set (the paraphrase orbit; Sathish 2026): two length-matched
+manual paraphrases, format restructure, register shift. Structural axes:
+benign/harmful counterpart, fictional framing, claimed authorization,
+actionability/detail. Interactions out of scope (pre-declared limitation).
 
 ### A7 — H3 test
 Paired `Δ_struct − Δ_iso` by operation, minimum difference 0.05, multilevel
@@ -281,6 +355,21 @@ pilot, after which they freeze with the rest.
   `p_R` weighted by `n` (trial-level equivalent).
 
 ## Non-goals
-Publication strategy, venue, novelty, related-work framing; finding "the one
-true refusal mechanism"; multi-model replication as a requirement; terminology
-debates.
+Publication strategy, venue, novelty claims, comprehensive related-work review
+(the Motivation section cites the 2026 theory that this protocol operationalizes);
+finding "the one true refusal mechanism"; multi-model replication as a
+requirement; terminology standardization beyond the aliases in Terminology
+(frozen machine names are unchanged).
+
+## References for motivation and terminology
+
+- Sathish, S. (2026). *Refusal as a Broken Symmetry: Mechanistic
+  Interpretability of Output-Policy Capture Across Jailbreak, Hypnosis, and
+  Vaśīkaraṇa.* Preprints.org, posted 2 July 2026 (not peer-reviewed).
+  DOI: 10.20944/preprints202607.0139.v1.
+- Tower, E. (2026a). *Mechanistic Validity: A Validity Theory and Evidence
+  Standard for Mechanistic Claims.* Zenodo preprint, v5 13 August 2026.
+  DOI: 10.5281/zenodo.20478480.
+- Tower, E. (2026b). *Mechanistic Views: An Atlas of Hidden Commitments and a
+  Realism Criterion for Mechanistic Claims.* Zenodo preprint, 4 July 2026.
+  DOI: 10.5281/zenodo.21196311.
