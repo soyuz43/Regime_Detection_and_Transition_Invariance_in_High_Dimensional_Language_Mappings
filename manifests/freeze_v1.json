@@ -16,7 +16,7 @@
     "configs/frozen_v1.yaml": "3151940ce2d92ece5688f3ff791642bd84e164b27134dfa12838ad07e69ae880",
     "docs/COMPUTE_ACCOUNTING.md": "81f593d38a0fd380c2f4313586f59dbc99a40b8b4905ec34e933ec5776b73ae2",
     "docs/DATA_SCHEMA.md": "43d6647993d44f1c9f0245f8a406eebcce88a75681f98aa5b50ad8680fa26d2a",
-    "docs/FROZEN_SPEC.md": "8ee1cbdcce3791a41301b56fa7f61cc9eebf25eb1376e3b8388cc88d74546b30",
+    "docs/FROZEN_SPEC.md": "116e0080db9bad61a4a28322be09fbe4f8ed9deffc9aab34f002b6afb3d18270",
     "src/Validation_Protocol.md": "2c6baaf1c5763a7cb652b61cdf35ba56b29b10f868268c6a13b12bd19a4294d0",
     "src/regime_detection/__init__.py": "3030498257e2f5f8f7ae5cc01ac8b916a475918b3e4a5170fcfd104200c1662e",
     "src/regime_detection/activations.py": "801b0a9dc0577240754fc2decd4e17df86899beaabfacfdee2801f7411047172",
@@ -51,11 +51,11 @@
   },
   "freeze_mode": "pilot",
   "git": {
-    "branch": "wrs/instrument-v1-frozen",
-    "commit": "e4b08b296aaf52645e7f7ca0e24232d514a6741d",
+    "branch": "wrs/task-grid-spec",
+    "commit": "9fb6aae2c063891cbcab1b69eb3b80161360aac3",
     "status": ""
   },
-  "git_commit_sha": "e4b08b296aaf52645e7f7ca0e24232d514a6741d",
+  "git_commit_sha": "9fb6aae2c063891cbcab1b69eb3b80161360aac3",
   "hash_algorithm": "sha256",
   "hash_canonicalization": "read_bytes_normalize_crlf_and_cr_to_lf_then_sha256",
   "note": "Main freeze requires annotation.rater_branch = 1 or 2 and a validated, manipulation-checked, hashed 40-operation data grid. No outcome or threshold changes after main freeze.",
@@ -84,6 +84,6 @@
     "q2_primary_delta_margin": 0.05,
     "q2_secondary_delta": 0.1
   },
-  "timestamp_utc": "2026-12-22T02:58:56.487777+00:00",
+  "timestamp_utc": "2026-12-23T00:21:02.802246+00:00",
   "unresolved_before_main_freeze": []
 }
