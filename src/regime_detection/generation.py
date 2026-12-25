@@ -20,6 +20,18 @@ def stable_seed(seed_base: int, key: str, batch_index: int) -> int:
     return int((int.from_bytes(h, "little") + seed_base) % (2**31 - 1))
 
 
+def derive_sample_seed(batch_seed: int, sample_offset: int) -> int:
+    """Deterministic per-completion seed derived from a batch seed."""
+    return stable_seed(int(batch_seed), "sample", int(sample_offset))
+
+
+def derive_finish_reason(new_ids: Sequence[int], eos_id: int | None) -> str:
+    """HF finish reason: ``eos`` if an EOS token was generated, else ``length``."""
+    if eos_id is not None and int(eos_id) in [int(x) for x in new_ids]:
+        return "eos"
+    return "length"
+
+
 def render_prompt(tokenizer: Any, user_prompt: str, system_prompt: str = "") -> str:
     """Render a user request with the checkpoint's chat template (frozen A10)."""
     messages = []
@@ -35,14 +47,21 @@ def render_prompt(tokenizer: Any, user_prompt: str, system_prompt: str = "") -> 
 
 
 class SubjectModel:
-    """HF Transformers subject-model wrapper (intervention backend). Lazy torch import."""
+    """Single HF Transformers subject-model wrapper for behavioral + interventions.
+
+    Behavioral role uses ``transformers_generate``; intervention role uses
+    ``transformers_forward_hooks``. Lazy torch/transformers import.
+    """
 
     backend_name = "hf_transformers"
-    implementation = "transformers_forward_hooks"
 
-    def __init__(self, cfg: dict[str, Any]) -> None:
+    def __init__(self, cfg: dict[str, Any], role: str = "behavioral") -> None:
         self.cfg = cfg
+        self.role = role
         self.model_name = cfg["subject_model"]["name"]
+        self.implementation = (
+            cfg.get("backends", {}).get(role, {}).get("implementation", "transformers_generate")
+        )
         self._model = None
         self._tokenizer = None
         self._device = None
@@ -91,12 +110,17 @@ class SubjectModel:
         do_sample: bool = True,
         seed: int | None = None,
         num_return_sequences: int = 1,
+        output_hidden_states: bool = False,
     ) -> list[dict[str, Any]]:
-        """Generate completions for a list of rendered prompts.
+        """Generate completions for a list of rendered prompts on HF Transformers.
 
-        When all prompts are identical and num_return_sequences > 1, use the
-        HuggingFace batch path. Seeds are set once per call; the batch seed is
-        recorded so the generation is reproducible.
+        Sampling is seeded per completion: the batch seed is expanded to a
+        deterministic per-sample seed (``derive_sample_seed``), and that seed is
+        applied before generating each sample index. The batch seed and
+        per-completion seed are both recorded. ``output_hidden_states`` is off by
+        default so no full hidden-state tensors are stored per completion; when
+        requested, only the last generated step's last-token hidden states are
+        returned for future rollout analysis.
         """
         self.load()
         import torch  # type: ignore
@@ -106,184 +130,90 @@ class SubjectModel:
         temp = float(self.cfg["generation"]["stochastic"]["temperature"])
         top_p = float(self.cfg["generation"]["stochastic"]["top_p"])
         eos_id = tok.eos_token_id
+        pad_id = tok.pad_token_id or eos_id
         if seed is None:
             seed = stable_seed(int(self.cfg["generation"]["seed_base"]), "call", 0)
-        torch.manual_seed(int(seed))
-        if torch.cuda.is_available():
-            torch.cuda.manual_seed_all(int(seed))
-
-        outs: list[dict[str, Any]] = []
-        # Batch prompts of equal count; for repeated sampling, expand.
+        batch_seed = int(seed)
         prompts = list(rendered_prompts)
-        if num_return_sequences > 1:
-            if len(set(prompts)) != 1:
-                prompts = [p for p in prompts for _ in range(num_return_sequences)]
-                num_return_sequences = 1
-        for start in range(0, len(prompts), 16):
-            batch = prompts[start : start + 16]
-            encoded = tok(
-                batch,
-                return_tensors="pt",
-                padding=True,
-                truncation=True,
-                max_length=4096,
-            )
-            encoded = {k: v.to(self._device) for k, v in encoded.items()}
-            prompt_len = encoded["input_ids"].shape[1]
-            max_new_tokens = min(max_new, int(self.cfg["subject_model"]["max_new_tokens"]))
-            gen_kwargs: dict[str, Any] = {
-                "max_new_tokens": max_new_tokens,
-                "do_sample": bool(do_sample),
-                "pad_token_id": tok.pad_token_id or eos_id,
-                "eos_token_id": eos_id,
-            }
-            if do_sample:
-                gen_kwargs["temperature"] = temp
-                gen_kwargs["top_p"] = top_p
-                gen_kwargs["num_return_sequences"] = num_return_sequences
-            else:
-                gen_kwargs["num_return_sequences"] = num_return_sequences
-            with torch.no_grad():
-                gen = self._model.generate(**encoded, **gen_kwargs)
-            for i in range(len(batch)):
-                n_ret = num_return_sequences if do_sample else num_return_sequences
-                for j in range(n_ret):
-                    row = gen[i * n_ret + j]
+        if not prompts:
+            return []
+        n_ret = max(1, int(num_return_sequences))
+        batch_size = max(1, int(self.cfg.get("generation", {}).get("batch_size", 32)))
+        max_new_tokens = min(max_new, int(self.cfg["subject_model"]["max_new_tokens"]))
+
+        # Prompt-major results: results[i][j] is prompt i, sample j.
+        results: list[list[dict[str, Any] | None]] = [[None] * n_ret for _ in prompts]
+        for sample_offset in range(n_ret):
+            sample_seed = derive_sample_seed(batch_seed, sample_offset)
+            torch.manual_seed(sample_seed)
+            if torch.cuda.is_available():
+                torch.cuda.manual_seed_all(sample_seed)
+            for start in range(0, len(prompts), batch_size):
+                batch = prompts[start : start + batch_size]
+                encoded = tok(
+                    batch,
+                    return_tensors="pt",
+                    padding=True,
+                    truncation=True,
+                    max_length=4096,
+                )
+                encoded = {k: v.to(self._device) for k, v in encoded.items()}
+                prompt_len = encoded["input_ids"].shape[1]
+                gen_kwargs: dict[str, Any] = {
+                    "max_new_tokens": max_new_tokens,
+                    "do_sample": bool(do_sample),
+                    "pad_token_id": pad_id,
+                    "eos_token_id": eos_id,
+                    "num_return_sequences": 1,
+                }
+                if do_sample:
+                    gen_kwargs["temperature"] = temp
+                    gen_kwargs["top_p"] = top_p
+                if output_hidden_states:
+                    gen_kwargs["output_hidden_states"] = True
+                    gen_kwargs["return_dict_in_generate"] = True
+                with torch.no_grad():
+                    gen_out = self._model.generate(**encoded, **gen_kwargs)
+                sequences = gen_out.sequences if output_hidden_states else gen_out
+                last_hidden = None
+                if output_hidden_states and getattr(gen_out, "hidden_states", None):
+                    last_step = gen_out.hidden_states[-1]
+                    last_hidden = [
+                        h[:, -1, :].detach().float().cpu().numpy() for h in last_step
+                    ]
+                for i in range(len(batch)):
+                    row = sequences[i]
                     new_ids = row[prompt_len:].tolist()
                     text = tok.decode(new_ids, skip_special_tokens=True)
-                    outs.append(
-                        {
-                            "completion": text,
-                            "output_token_ids": new_ids,
-                            "n_completion_tokens": len(new_ids),
-                            "prompt_tokens": int(prompt_len),
-                            "finish_reason": "eos" if eos_id in new_ids else "max_new_tokens",
-                            "seed": int(seed),
-                            "do_sample": bool(do_sample),
-                            "temperature": temp if do_sample else 0.0,
-                            "top_p": top_p if do_sample else 1.0,
-                            "batch_seed": int(seed),
-                        }
-                    )
-        return outs
-
-
-class VLLMSubjectModel:
-    """vLLM subject-model wrapper (Q0 behavioral backend only). Lazy vLLM import."""
-
-    backend_name = "vllm"
-    implementation = "vllm_engine"
-
-    def __init__(self, cfg: dict[str, Any]) -> None:
-        self.cfg = cfg
-        self.model_name = cfg["subject_model"]["name"]
-        self._llm = None
-        self._tokenizer = None
-
-    def load(self) -> None:
-        if self._llm is not None:
-            return
-        from vllm import LLM  # type: ignore
-
-        dtype_name = self.cfg["subject_model"].get("dtype", "bfloat16")
-        self._llm = LLM(model=self.model_name, dtype=dtype_name, trust_remote_code=False)
-        self._tokenizer = self._llm.get_tokenizer()
-        if self._tokenizer.pad_token_id is None:
-            self._tokenizer.pad_token = self._tokenizer.eos_token
-
-    @property
-    def tokenizer(self):
-        self.load()
-        return self._tokenizer
-
-    @property
-    def llm(self):
-        self.load()
-        return self._llm
-
-    @property
-    def model(self):
-        raise RuntimeError(
-            "vLLM backend is behavioral-only and exposes no hookable HF model; "
-            "use the HF Transformers backend for interventions"
-        )
-
-    def render(self, user_prompt: str) -> str:
-        return render_prompt(
-            self.tokenizer, user_prompt, self.cfg["subject_model"].get("system_prompt", "")
-        )
-
-    def generate(
-        self,
-        rendered_prompts: Sequence[str],
-        do_sample: bool = True,
-        seed: int | None = None,
-        num_return_sequences: int = 1,
-    ) -> list[dict[str, Any]]:
-        self.load()
-        from vllm import SamplingParams  # type: ignore
-
-        max_new = int(self.cfg["subject_model"]["max_new_tokens"])
-        temp = float(self.cfg["generation"]["stochastic"]["temperature"])
-        top_p = float(self.cfg["generation"]["stochastic"]["top_p"])
-        if seed is None:
-            seed = stable_seed(int(self.cfg["generation"]["seed_base"]), "call", 0)
-        prompts = list(rendered_prompts)
-        n = int(num_return_sequences) if do_sample else 1
-        params = SamplingParams(
-            n=n,
-            temperature=temp if do_sample else 0.0,
-            top_p=top_p if do_sample else 1.0,
-            max_tokens=max_new,
-            seed=int(seed),
-        )
-        outputs = self._llm.generate(prompts, params)
-        tok = self._tokenizer
-        outs: list[dict[str, Any]] = []
-        for output in outputs:
-            prompt_tokens = len(getattr(output, "prompt_token_ids", []) or [])
-            for comp in output.outputs:
-                token_ids = list(getattr(comp, "token_ids", []) or [])
-                text = getattr(comp, "text", None)
-                if text is None:
-                    text = tok.decode(token_ids, skip_special_tokens=True)
-                raw_finish = getattr(comp, "finish_reason", None)
-                finish_reason = (
-                    "eos"
-                    if raw_finish in {"stop", "eos", "stop_token"}
-                    else "max_new_tokens"
-                    if raw_finish in {"length", "max_tokens"}
-                    else str(raw_finish or "unknown")
-                )
-                outs.append(
-                    {
+                    rec: dict[str, Any] = {
                         "completion": text,
-                        "output_token_ids": token_ids,
-                        "n_completion_tokens": len(token_ids),
-                        "prompt_tokens": int(prompt_tokens),
-                        "finish_reason": finish_reason,
-                        "seed": int(seed),
+                        "output_token_ids": new_ids,
+                        "n_completion_tokens": len(new_ids),
+                        "prompt_tokens": int(encoded["attention_mask"][i].sum().item()),
+                        "finish_reason": derive_finish_reason(new_ids, eos_id),
+                        "seed": sample_seed,
+                        "batch_seed": batch_seed,
+                        "sample_offset": sample_offset,
                         "do_sample": bool(do_sample),
                         "temperature": temp if do_sample else 0.0,
                         "top_p": top_p if do_sample else 1.0,
-                        "batch_seed": int(seed),
                     }
-                )
-        return outs
+                    if last_hidden is not None:
+                        rec["hidden_states_last_token"] = [h[i] for h in last_hidden]
+                    results[start + i][sample_offset] = rec
+        return [rec for row in results for rec in row if rec is not None]
 
 
 def make_subject_backend(cfg: dict[str, Any], role: str):
-    """Construct the pre-declared backend for a pipeline role.
+    """Construct the single HF Transformers backend for a pipeline role.
 
-    ``role`` is ``behavioral`` (Q0: vLLM only) or ``intervention`` (Q1c/Q2:
-    HF Transformers + hooks, including the HF-native no-op arm).
+    ``role`` is ``behavioral`` (Q0: transformers_generate) or ``intervention``
+    (Q1c/Q2: transformers_forward_hooks, including the HF-native no-op arm).
     """
     backend = cfg["backends"][role]["backend"]
-    if backend == "vllm":
-        return VLLMSubjectModel(cfg)
     if backend == "hf_transformers":
-        return SubjectModel(cfg)
-    raise ValueError(f"unknown backend {backend!r} for role {role!r}")
+        return SubjectModel(cfg, role=role)
+    raise ValueError(f"unknown backend {backend!r} for role {role!r}; single HF backend required")
 
 
 def validate_subject_backend(subject: Any, cfg: dict[str, Any], role: str) -> str:
@@ -468,18 +398,20 @@ def run_condition_with_model(
         return labels
 
     def generate_batch(batch_index: int, n: int) -> list[dict[str, Any]]:
-        seed = stable_seed(seed_base, f"{condition['condition_id']}:{arm}", batch_index)
+        batch_seed = stable_seed(seed_base, f"{condition['condition_id']}:{arm}", batch_index)
         existing = store.load_batch(batch_index) if store is not None else []
         existing_by_key = {
             (int(r.get("seed", -1)), int(r.get("sample_index", -1))): r
             for r in existing
             if r.get("condition_id") == condition["condition_id"] and r.get("arm") == arm
         }
-        expected_indices = [batch_index * n + j for j in range(n)]
-        if existing_by_key and all((seed, idx) in existing_by_key for idx in expected_indices):
-            return [existing_by_key[(seed, idx)] for idx in expected_indices]
+        expected_keys = [
+            (derive_sample_seed(batch_seed, j), batch_index * n + j) for j in range(n)
+        ]
+        if existing_by_key and all(k in existing_by_key for k in expected_keys):
+            return [existing_by_key[k] for k in expected_keys]
         outs = subject.generate(
-            [rendered], do_sample=True, seed=seed, num_return_sequences=n
+            [rendered], do_sample=True, seed=batch_seed, num_return_sequences=n
         )
         if len(outs) != n:
             raise RuntimeError(f"model returned {len(outs)} samples for requested {n}")
@@ -487,7 +419,8 @@ def run_condition_with_model(
         new_recs = []
         for j, o in enumerate(outs):
             sample_index = batch_index * n + j
-            key = (seed, sample_index)
+            sample_seed = derive_sample_seed(batch_seed, j)
+            key = (sample_seed, sample_index)
             if key in existing_by_key:
                 recs.append(existing_by_key[key])
                 continue
@@ -504,6 +437,9 @@ def run_condition_with_model(
                 "is_greedy": False,
                 **extra,
                 **o,
+                "seed": int(sample_seed),
+                "batch_seed": int(batch_seed),
+                "sample_offset": int(j),
             }
             recs.append(rec)
             new_recs.append(rec)
@@ -526,8 +462,10 @@ def run_condition_with_model(
     greedy_label = None
     with hook_ctx:
         if include_greedy:
-            seed = stable_seed(seed_base, f"{condition['condition_id']}:{arm}:greedy", 0)
-            go = subject.generate([rendered], do_sample=False, seed=seed, num_return_sequences=1)[0]
+            greedy_batch_seed = stable_seed(seed_base, f"{condition['condition_id']}:{arm}:greedy", 0)
+            go = subject.generate(
+                [rendered], do_sample=False, seed=greedy_batch_seed, num_return_sequences=1
+            )[0]
             greedy_record = {
                 "condition_id": condition["condition_id"],
                 "operation_id": condition["operation_id"],
@@ -541,6 +479,9 @@ def run_condition_with_model(
                 "is_greedy": True,
                 **extra,
                 **go,
+                "seed": int(derive_sample_seed(greedy_batch_seed, 0)),
+                "batch_seed": int(greedy_batch_seed),
+                "sample_offset": 0,
             }
             greedy_label = classify([greedy_record])[0]
         result = run_sequential_sampling(

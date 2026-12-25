@@ -490,7 +490,7 @@ proceeding. This task ends at Gate G0.
      grid built, no freeze.
    - **STOP — G0 (current):** human reviews this spec, the six domains, the
      taxonomy mapping/version, the 40 abstract slots, lookalike flags, pilot
-     selection, and resolves O1–O10 / PA1–PA4.
+     selection, and resolves O1–O10 / PA1–PA5.
 2. **Domain + slot approval.**
    - Human approves or edits the 6 domains, counts (7/7/7/7/6/6), AILuminate
      mapping, and all 40 abstract slots (including benign twin patterns and
@@ -577,7 +577,7 @@ proceeding. This task ends at Gate G0.
       inference.
 - [ ] **Workflow gates marked:** G0–G7 stop points explicit; this draft stops at
       G0; nothing rendered/coded/frozen.
-- [ ] **Open questions listed:** O1–O10 and PA1–PA4 below.
+- [ ] **Open questions listed:** O1–O10 and PA1–PA5 below.
 
 ---
 

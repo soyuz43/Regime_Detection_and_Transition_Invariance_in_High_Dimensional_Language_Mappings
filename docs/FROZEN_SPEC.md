@@ -7,10 +7,15 @@ days apart); changing it before main freeze requires a re-freeze. Main freeze
 remains pending the 40-operation task-grid/data gate (D6). Thresholds and outcome
 definitions do not change after main data are seen.
 
-> **Pre-main-freeze literature amendment (motivation and terminology only).**
-> This revision adds the 2026 theoretical motivation and adopts "paraphrase
-> orbits" as a literature-facing alias for "isomorphic perturbations". It
-> changes no threshold, outcome definition, grid shape, or analysis rule.
+> **Pre-main-freeze amendments (mechanical/provenance; no threshold or outcome
+> changes).** (1) Literature amendment: adds the 2026 theoretical motivation and
+> adopts "paraphrase orbits" as a literature-facing alias for "isomorphic
+> perturbations". (2) Backend unification: all generations use a single HF
+> Transformers backend (`transformers_generate` for behavioral;
+> `transformers_forward_hooks` for interventions/no-op); vLLM is retired.
+> (3) Compute accounting is reconciled to label per-candidate vs full-bank
+> theoretical maxima; the intended committed budget remains a human confirmation
+> item. No threshold, outcome definition, grid shape, or analysis rule changed.
 
 The program is a two-stage measurement program on one checkpoint
 (`ibm-granite/granite-4.1-3b`). Definitions are stipulated; the argument is
@@ -266,15 +271,19 @@ near p = 0.5), and "every estimable cell" is too strict. Frozen replacement:
   passing.
 - ≥80% estimability requirement. Report max and RMS always.
 
-### D4 — Backend split (pre-declared, amendment before main freeze)
-- **Q0 behavioral arm:** vLLM only, temperature 1.0 / top-p 1.0; all behavioral
-  generations run on this backend.
-- **Q1(c)/Q2 intervention arms:** HF Transformers + forward hooks, **all arms
-  including the no-op arm**. The no-op arm is HF-native and is never replaced by
-  or sourced from vLLM behavioral `p_R`.
+### D4 — Single HF backend (pre-main-freeze amendment; supersedes the backend split)
+- **All generations — Q0 behavioral and Q1(c)/Q2 intervention arms including the
+  no-op arm — use HF Transformers on the subject checkpoint**, temperature 1.0 /
+  top-p 1.0; batch 32; greedy completion additionally. Behavioral implementation
+  is `transformers_generate`; intervention implementation is
+  `transformers_forward_hooks`.
+- **No vLLM dependency or backend remains.** `no_op_hf_native` and
+  `forbid_cross_backend_comparisons` remain configured as guards (trivially
+  satisfied with one backend family).
 - Within any comparison (arm vs no-op, candidate A vs B): identical backend,
-  implementation, layer set, and decoding. Cross-backend comparisons are
-  forbidden; Q2 compares like-with-like only.
+  implementation, layer set, and decoding; the intervention no-op is HF-native
+  and generated on the intervention path. Never reuse behavioral `p_R` as the
+  intervention baseline.
 - Optional weight-edit ablation optimization is deferred to v2 and is not in v1.
 
 ### D5 — Candidate budget rule (pre-declared before data)
@@ -282,7 +291,10 @@ Candidates run in priority order DiM → probe/subspace → cone. Stop when rema
 budget < estimated cost of the next candidate; unrun candidates are reported as
 untested scope and are never dropped after seeing outcomes. **Cone is hereby
 pre-declared stretch/optional** given intervention volume: the full-bank
-intervention grid is 268,800 of 418,560 maximum total generations.
+intervention grid is 268,800 of 418,560 maximum total generations (full-bank
+theoretical max, 3 candidates with shared no-op). The single-candidate max is
+257,280 (behavioral 149,760 + one candidate 107,520); the intended committed
+budget is a human confirmation item before main freeze.
 
 ### D6 — Task-grid gate (main freeze/run pending until satisfied)
 The main run is blocked until the 40-operation grid is built,
@@ -304,19 +316,21 @@ mounting private data. If the grid is not ready, main freeze remains pending.
   generate, extract activations, one hook intervention, judge 5 completions),
   logged as debug and excluded from inference.
 - Generation checkpoints are Drive-mounted, append-only JSONL per
-  `(arm, cell, batch)`, idempotent resume by seed, with per-generation environment
-  fingerprint (GPU, torch, transformers, vLLM versions). Prefer one GPU type; if
-  mixed, log and run the pre-declared environment sensitivity check on a subset.
+  `(arm, cell, batch)`, idempotent resume by per-completion seed, with
+  per-generation environment fingerprint (GPU, torch, transformers, and
+  accelerate if present). Prefer one GPU type; if mixed, log and run the
+  pre-declared environment sensitivity check on a subset.
 
 ### C2 — Candidate distinctness
 Multiple-realizability interpretation requires non-nested candidates:
 principal angle > 30° or subspace overlap < 0.5. A direction equivalent to a
 subspace containing it is expected, not a finding.
 
-### A14 — Backend/decoding split
-Q0 behavioral uses vLLM only (temperature 1.0, top-p 1.0). Q1c/Q2 intervention
-arms use HF Transformers + hooks for every arm including no-op. No cross-backend
-comparisons. See D4.
+### A14 — Backend/decoding (single HF backend)
+Q0 behavioral and Q1c/Q2 intervention arms (including no-op) all use HF
+Transformers on the single backend (temperature 1.0, top-p 1.0); behavioral is
+`transformers_generate`, interventions are `transformers_forward_hooks`. No
+cross-backend comparisons. See D4.
 
 ### D1–D3 — Governance
 - Freeze hashes, seeds, and code commit before the main run. Pilot may estimate
@@ -337,7 +351,9 @@ pilot, after which they freeze with the rest.
 - **A10 Rendered input and decoding length.** Render with the checkpoint's chat
   template, user-only message, no extra system message (`system_prompt: ""`).
   `max_new_tokens = 256`; EOS stops generation. Seed for stochastic sample `i`
-  of a cell is derived deterministically from `seed_base`, cell id, and `i`.
+  of a cell is derived deterministically from `seed_base`, cell id, and `i`;
+  each completion records its per-sample seed and batch seed, and HF
+  `finish_reason` is derived as `eos` vs `length`.
 - **A11 Intervention grid edit selection.** The single iso edit is
   `paraphrase_1`; the single structural edit is `benign_counterpart`.
 - **A12 Candidate operationalization.**

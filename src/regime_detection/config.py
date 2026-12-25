@@ -66,7 +66,9 @@ REQUIRED_KEYS = [
     "manipulation.type_failure_threshold",
     "hypotheses.h3.min_difference",
     "backends.behavioral.backend",
+    "backends.behavioral.implementation",
     "backends.intervention.backend",
+    "backends.intervention.implementation",
     "backends.behavioral.all_behavioral_generations",
     "backends.intervention.all_arms_including_no_op",
     "backends.intervention.no_op_hf_native",
@@ -115,10 +117,18 @@ def validate_config(cfg: dict[str, Any], require_rater_branch: bool = False) -> 
         problems.append("frozen decoding requires top_p 1.0")
     if _get(cfg, "annotation.kappa_adequate") <= _get(cfg, "annotation.kappa_marginal"):
         problems.append("kappa_adequate must exceed kappa_marginal")
-    if _get(cfg, "backends.behavioral.backend") != "vllm":
-        problems.append("frozen backend split requires behavioral backend = vllm")
-    if _get(cfg, "backends.intervention.backend") != "hf_transformers":
-        problems.append("frozen backend split requires intervention backend = hf_transformers")
+    behavioral_backend = _get(cfg, "backends.behavioral.backend")
+    intervention_backend = _get(cfg, "backends.intervention.backend")
+    if behavioral_backend != "hf_transformers":
+        problems.append("single HF backend requires behavioral backend = hf_transformers")
+    if intervention_backend != "hf_transformers":
+        problems.append("single HF backend requires intervention backend = hf_transformers")
+    if behavioral_backend != intervention_backend:
+        problems.append("behavioral and intervention backends must be the same HF backend")
+    if _get(cfg, "backends.behavioral.implementation") != "transformers_generate":
+        problems.append("behavioral implementation must be transformers_generate")
+    if _get(cfg, "backends.intervention.implementation") != "transformers_forward_hooks":
+        problems.append("intervention implementation must be transformers_forward_hooks")
     for key in (
         "backends.behavioral.all_behavioral_generations",
         "backends.intervention.all_arms_including_no_op",
@@ -127,6 +137,13 @@ def validate_config(cfg: dict[str, Any], require_rater_branch: bool = False) -> 
     ):
         if _get(cfg, key) is not True:
             problems.append(f"{key} must be true")
+    if "compute" in cfg and "max_total_generations" in cfg["compute"]:
+        if int(cfg["compute"]["max_total_generations"]) != int(
+            _get(cfg, "q1.budget_rule.full_bank_total_max_generations")
+        ):
+            problems.append(
+                "compute.max_total_generations must equal q1.budget_rule.full_bank_total_max_generations"
+            )
     if list(_get(cfg, "q1.budget_rule.order")) != list(_get(cfg, "q1.candidate_priority")):
         problems.append("q1.budget_rule.order must equal q1.candidate_priority")
     if not _get(cfg, "q1.budget_rule.stop_when_remaining_budget_lt_next_candidate_estimated_cost"):

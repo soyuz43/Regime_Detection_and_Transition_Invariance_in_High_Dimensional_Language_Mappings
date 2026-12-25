@@ -83,15 +83,20 @@ Structural edits leave the orbit by flipping one structural attribute.
    with `status: "validated"`, `grid_ready: true`. Data-freeze verification
    (`verify-data`) is separate from code-freeze verification (`verify-freeze`)
    and runs after private data are mounted.
-5. **Backend split.** Q0 behavioral generations: vLLM only (temperature 1.0,
-   top-p 1.0). Q1(c)/Q2 intervention arms, including HF-native no-op: HF
-   Transformers + hooks. No cross-backend comparisons.
+5. **Single HF backend (pre-freeze amendment).** Q0 behavioral generations use
+   HF Transformers `transformers_generate`; Q1(c)/Q2 intervention arms including
+   HF-native no-op use HF Transformers + `transformers_forward_hooks` on the same
+   backend family. Temperature 1.0 / top-p 1.0. No cross-backend comparisons;
+   `no_op_hf_native` and `forbid_cross_backend_comparisons` remain guards
+   (trivially satisfied). No vLLM dependency.
 6. **Candidate budget order.** DiM → probe/subspace → cone; stop when remaining
    budget is less than estimated cost of the next candidate; unrun candidates
    are reported as untested scope; cone is pre-declared stretch/optional.
-7. **Annotation branch.** `annotation.rater_branch` is frozen at 2 (one human,
-   two randomized passes ≥14 days apart); changing it before main freeze
-   requires a re-freeze.
+7. **Annotation branch (BLOCKING human decision before main freeze).** Current
+   config has `annotation.rater_branch: 2` with `min_pass_gap_days: 14` (one
+   human, two passes ≥14 days apart). The human must confirm whether to keep
+   this or switch to branch 1 (second human, no wait) or a shorter branch-2 gap;
+   do not change unilaterally. See `docs/PRE_FREEZE_AUDIT.md`.
 8. **Canonical hashing.** Read bytes, normalize CRLF/lone CR to LF, then SHA-256
    (`read_bytes_normalize_crlf_and_cr_to_lf_then_sha256`). Python writers use
    `newline='\n'`; freeze writes only `manifests/freeze_v1.json`.

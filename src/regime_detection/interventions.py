@@ -1,4 +1,8 @@
-"""Causal intervention arms and the Q1(c) causal-leverage analysis."""
+"""Causal intervention arms and the Q1(c) causal-leverage analysis.
+
+Intervention arms run on the single HF Transformers backend with forward hooks
+(including the HF-native no-op); cross-backend comparisons are forbidden.
+"""
 
 from __future__ import annotations
 
