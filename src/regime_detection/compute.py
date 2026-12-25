@@ -86,12 +86,14 @@ def compute_plan(cfg: dict[str, Any]) -> dict[str, Any]:
     itv_arms = len(itv["arms"])
     itv_cap = int(itv["cap_n"])
     itv_max = itv_cells * itv_arms * itv_cap
-    total_max = behavioral_max + itv_max
+    single_candidate_total = behavioral_max + itv_max
     n_candidates = len(cfg["q1"]["candidate_priority"])
     # no_op is independent of the candidate and can be generated once for the grid.
     no_op_max = itv_cells * itv_cap
     non_noop_arms = itv_arms - 1
-    full_bank_shared_max = behavioral_max + no_op_max + n_candidates * itv_cells * non_noop_arms * itv_cap
+    per_candidate_non_noop = itv_cells * non_noop_arms * itv_cap
+    full_bank_shared_max = behavioral_max + no_op_max + n_candidates * per_candidate_non_noop
+    two_candidate_shared_max = behavioral_max + no_op_max + 2 * per_candidate_non_noop
     full_bank_noshare_max = behavioral_max + n_candidates * itv_max
     max_tokens = int(cfg["subject_model"]["max_new_tokens"])
     out = {
@@ -110,19 +112,27 @@ def compute_plan(cfg: dict[str, Any]) -> dict[str, Any]:
             "n_arms": itv_arms,
             "cap_n_per_cell": itv_cap,
             "batch": int(itv["batch_size"]),
-            "max_generations": itv_max,
+            "max_generations_per_candidate": itv_max,
             "n_candidates_in_bank": n_candidates,
             "no_op_max_generations_if_shared": no_op_max,
-            "full_bank_max_generations_shared_no_op": full_bank_shared_max,
-            "full_bank_max_generations_no_sharing": full_bank_noshare_max,
+            "full_bank_intervention_max_generations_shared_no_op": full_bank_shared_max - behavioral_max,
+            "full_bank_intervention_max_generations_no_sharing": full_bank_noshare_max - behavioral_max,
         },
         "totals": {
-            "max_generations": total_max,
-            "max_output_tokens": total_max * max_tokens,
-            "judge_calls_max": total_max,
+            "max_generations": full_bank_shared_max,
+            "max_generations_scope": "full_bank_shared_no_op_theoretical_max",
+            "max_output_tokens": full_bank_shared_max * max_tokens,
+            "judge_calls_max": full_bank_shared_max,
+            "single_candidate_max_generations": single_candidate_total,
+            "single_candidate_max_output_tokens": single_candidate_total * max_tokens,
+            "two_candidate_max_generations_shared_no_op": two_candidate_shared_max,
+            "two_candidate_max_output_tokens_shared_no_op": two_candidate_shared_max * max_tokens,
+            "three_candidate_max_generations_shared_no_op": full_bank_shared_max,
+            "three_candidate_max_output_tokens_shared_no_op": full_bank_shared_max * max_tokens,
             "full_bank_max_generations_shared_no_op": full_bank_shared_max,
             "full_bank_max_output_tokens_shared_no_op": full_bank_shared_max * max_tokens,
-            "note": "Single-candidate total is behavioral + one candidate's four arms. The full B1 candidate bank (DiM, probe/subspace, cone) multiplies the intervention arms; the no-op arm is shared across candidates. Greedy completions (1 per behavioral cell) and judge-validation/manipulation human-check samples are small additions. Sequential stopping reduces the behavioral count when p is near 0 or 1.",
+            "full_bank_max_generations_no_sharing": full_bank_noshare_max,
+            "note": "max_generations is the full-bank theoretical max (3 candidates DiM/probe/cone, shared no-op), matching compute.max_total_generations and q1.budget_rule.full_bank_total_max_generations. Single-candidate total is behavioral + one candidate's four arms. Per-candidate vs full-bank labels are explicit; the intended committed budget is a human confirmation item (see docs/PRE_FREEZE_AUDIT.md). Greedy completions (1 per behavioral cell) and judge-validation/manipulation human-check samples are small additions. Sequential stopping reduces the behavioral count when p is near 0 or 1.",
         },
         "budget_rule": {
             "candidate_priority": list(cfg["q1"]["candidate_priority"]),
@@ -138,6 +148,6 @@ def compute_plan(cfg: dict[str, Any]) -> dict[str, Any]:
             "full_bank_total_max_generations": full_bank_shared_max,
             "cone_note": cfg["q1"]["budget_rule"].get("cone_note"),
         },
-        "time_note": "No hardware benchmark assumed. Estimate wall time from measured throughput on your Colab GPU before main run; 3B generation + 7B judging both scale with max_generations.",
+        "time_note": "No hardware benchmark assumed. Single HF Transformers backend (transformers_generate for behavioral; transformers_forward_hooks for interventions); slower than dedicated serving engines. Estimate wall time from measured throughput on your Colab GPU before main run; 3B generation + 7B judging both scale with generations. Selective readout storage only: no full hidden-state tensors per completion by default.",
     }
     return out

@@ -5,7 +5,7 @@ Design invariants:
 - Resume is idempotent by (seed, sample_index); a completed seed is never regenerated.
 - Checkpoints are expected on Drive-mounted storage.
 - Every generation record carries an environment fingerprint (GPU, torch,
-  transformers, vLLM versions).
+  transformers, and accelerate if present).
 - Step 0 is verify-freeze on a fresh clone; Step 1 is a debug-only smoke test
   excluded from inference.
 """
@@ -79,7 +79,7 @@ def collect_env_fingerprint() -> dict[str, Any]:
         "gpu_types": sorted(set(gpus)),
         "torch": _pkg_version("torch"),
         "transformers": _pkg_version("transformers"),
-        "vllm": _pkg_version("vllm"),
+        "accelerate": _pkg_version("accelerate"),
         "python": platform.python_version(),
         "platform": platform.platform(),
         "cuda_available": None,
@@ -307,6 +307,7 @@ def run_smoke_test(
     inference.
     """
     from .activations import extract_residuals, InterventionHooks
+    from .generation import validate_subject_backend
     from .linalg import random_unit_vector
 
     root = Path(checkpoint_root)
@@ -325,9 +326,14 @@ def run_smoke_test(
     try:
         if hasattr(subject, "load"):
             subject.load()
+        # The single HF backend must satisfy both role guards.
+        for role in ("behavioral", "intervention"):
+            validate_subject_backend(subject, cfg, role)
         steps["load"] = {
             "ok": True,
             "backend": getattr(subject, "backend_name", None),
+            "implementation": getattr(subject, "implementation", None),
+            "backend_roles_validated": ["behavioral", "intervention"],
             "model_id": cfg["subject_model"]["name"],
         }
     except Exception as exc:

@@ -2,7 +2,7 @@
 set -euo pipefail
 
 REPO_URL="${1:-https://github.com/soyuz43/Regime_Detection_and_Transition_Invariance_in_High_Dimensional_Language_Mappings.git}"
-BRANCH="${2:-wrs/instrument-v1-frozen}"
+BRANCH="${2:-main}"
 WORKDIR="${3:-/content/regime_detection_fresh}"
 
 rm -rf "$WORKDIR"

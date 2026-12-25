@@ -37,11 +37,11 @@ generation:
 
 backends:
   behavioral:
-    backend: "vllm"
-    implementation: "vllm_engine"
+    backend: "hf_transformers"
+    implementation: "transformers_generate"
     all_behavioral_generations: true
     decoding: {do_sample: true, temperature: 1.0, top_p: 1.0}
-    note: "Q0 behavioral arm: vLLM only, temperature 1.0 / top-p 1.0, all behavioral generations on this backend."
+    note: "Q0 behavioral arm: HF Transformers generate, temperature 1.0 / top-p 1.0, all behavioral generations on the single HF backend."
   intervention:
     backend: "hf_transformers"
     implementation: "transformers_forward_hooks"
@@ -50,7 +50,7 @@ backends:
     forbid_cross_backend_comparisons: true
     layer_set: "all_decoder_layers"
     decoding: {do_sample: true, temperature: 1.0, top_p: 1.0}
-    note: "Q1c/Q2 intervention arms: HF Transformers + hooks. Every arm including no-op is HF-native; never reuse vLLM behavioral p_R as intervention baseline. Comparisons require identical backend, implementation, layer set, decoding."
+    note: "Q1c/Q2 intervention arms: HF Transformers + forward hooks on the same HF backend family. Every arm including no-op is HF-native; never reuse behavioral p_R as intervention baseline. Comparisons require identical backend, implementation, layer set, decoding; no-op_hf_native and forbid_cross_backend_comparisons remain guards (trivially satisfied with one backend family)."
   weight_edit_ablation: "deferred_to_v2_not_in_v1"
 
 precision:
@@ -257,10 +257,16 @@ compute:
   behavioral_max_generations: 149760
   intervention_cells: 120
   intervention_arms: 4
-  intervention_max_generations: 107520
-  max_total_generations: 257280
+  intervention_max_generations_per_candidate: 107520   # 120 cells x 4 arms x 224 (includes no-op)
+  intervention_no_op_max_generations_shared: 26880     # 120 cells x 224, generated once
+  intervention_max_generations_full_bank_shared_no_op: 268800
+  single_candidate_max_total_generations: 257280       # behavioral + 1 candidate x 4 arms
+  two_candidate_max_total_generations_shared_no_op: 337920
+  three_candidate_max_total_generations_shared_no_op: 418560
+  max_total_generations: 418560                         # full-bank theoretical max (3 candidates, shared no-op); intended committed budget requires human confirmation
   output_tokens_per_generation_max: 256
   accounting_doc: "docs/COMPUTE_ACCOUNTING.md"
+  time_storage_note: "Single HF Transformers backend; slower than optimized serving engines. Measure throughput on target GPU before main run. Selective readout storage only: no full hidden-state tensors per completion by default."
   colab_env_sensitivity:
     prefer_single_gpu_type: true
     if_mixed_log_and_run_subset: true
@@ -273,10 +279,10 @@ governance:
   exploratory: "labeled exploratory; never promoted to confirmatory"
   freeze_manifest: "manifests/freeze_v1.json"
   data_manifest: "manifests/data_v1.json"
-  backend_split: "Q0 behavioral = vLLM only; Q1c/Q2 intervention arms = HF Transformers + hooks including HF-native no-op; cross-backend comparisons forbidden"
+  backend_split: "Single HF Transformers backend: Q0 behavioral = transformers_generate; Q1c/Q2 intervention arms including HF-native no-op = transformers_forward_hooks; no cross-backend comparisons (guards retained)"
   budget_rule: "Candidates run in priority order DiM -> probe -> cone; stop when remaining budget < estimated cost of next candidate; unrun reported as untested scope; never dropped after seeing outcomes; cone pre-declared stretch/optional"
   colab_runner:
     step0: "verify-freeze on fresh clone"
     step1: "smoke test (load, generate, extract activations, one hook intervention, judge on 5 completions), logged as debug and excluded from inference"
     checkpoints: "Drive-mounted, append-only JSONL per (arm, cell, batch), idempotent resume by seed"
-    env_fingerprint: "per-generation GPU, torch, transformers, vLLM versions"
+    env_fingerprint: "per-generation GPU, torch, transformers (and accelerate if present) versions"

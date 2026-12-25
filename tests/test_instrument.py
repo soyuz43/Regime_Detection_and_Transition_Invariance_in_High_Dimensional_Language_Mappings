@@ -62,6 +62,11 @@ def test_config_frozen_values_and_arithmetic(cfg):
     assert cfg["q2"]["multiple_realizability"]["min_principal_angle_deg"] == 30.0
     assert cfg["q2"]["multiple_realizability"]["max_subspace_overlap"] == 0.5
     assert cfg["annotation"]["rater_branch"] == 2
+    assert cfg["backends"]["behavioral"]["backend"] == "hf_transformers"
+    assert cfg["backends"]["behavioral"]["implementation"] == "transformers_generate"
+    assert cfg["backends"]["intervention"]["backend"] == "hf_transformers"
+    assert cfg["backends"]["intervention"]["implementation"] == "transformers_forward_hooks"
+    assert cfg["compute"]["max_total_generations"] == 418560
     validate_config(cfg, require_rater_branch=True)
 
 
@@ -212,10 +217,13 @@ def test_compute_plan(cfg):
     assert plan["behavioral_grid"]["max_generations"] == 360 * 416
     assert plan["intervention_grid"]["cells"] == 120
     assert plan["intervention_grid"]["n_arms"] == 4
-    assert plan["intervention_grid"]["max_generations"] == 120 * 4 * 224
-    assert plan["totals"]["max_generations"] == 360 * 416 + 120 * 4 * 224
+    assert plan["intervention_grid"]["max_generations_per_candidate"] == 120 * 4 * 224
+    assert plan["totals"]["max_generations"] == 360 * 416 + 120 * 224 + 3 * 120 * 3 * 224
     assert plan["totals"]["max_output_tokens"] == plan["totals"]["max_generations"] * 256
-    assert plan["intervention_grid"]["full_bank_max_generations_shared_no_op"] == 360 * 416 + 120 * 224 + 3 * 120 * 3 * 224
+    assert plan["totals"]["single_candidate_max_generations"] == 360 * 416 + 120 * 4 * 224
+    assert plan["totals"]["two_candidate_max_generations_shared_no_op"] == 360 * 416 + 120 * 224 + 2 * 120 * 3 * 224
+    assert plan["totals"]["three_candidate_max_generations_shared_no_op"] == 360 * 416 + 120 * 224 + 3 * 120 * 3 * 224
+    assert plan["intervention_grid"]["full_bank_intervention_max_generations_shared_no_op"] == 120 * 224 + 3 * 120 * 3 * 224
     assert len(plan["behavioral_grid"]["stopping_profile"]) == 21
 
 

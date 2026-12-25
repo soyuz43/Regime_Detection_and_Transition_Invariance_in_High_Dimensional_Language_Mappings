@@ -25,7 +25,8 @@ from regime_detection.freeze import (
 )
 from regime_detection.generation import (
     SubjectModel,
-    VLLMSubjectModel,
+    derive_finish_reason,
+    derive_sample_seed,
     make_subject_backend,
     run_condition_with_model,
     validate_same_comparison_metadata,
@@ -75,9 +76,13 @@ class _CountingFakeSubject:
         return outs
 
 
-class _FakeBehavioralVLLM(_CountingFakeSubject):
-    backend_name = "vllm"
-    implementation = "vllm_engine"
+class _FakeBehavioralHF(_CountingFakeSubject):
+    implementation = "transformers_generate"
+
+
+class _FakeForeignBackend(_CountingFakeSubject):
+    backend_name = "other_backend"
+    implementation = "other_engine"
 
 
 def test_freeze_canonical_hash_and_newline_writer(tmp_path):
@@ -115,17 +120,22 @@ def test_manifest_hashes_tests_data_schema_and_does_not_touch_hashed_files(tmp_p
     assert b"\r\n" not in out.read_bytes()
 
 
-def test_backend_split_enforced(cfg):
-    assert isinstance(make_subject_backend(cfg, "behavioral"), VLLMSubjectModel)
-    assert isinstance(make_subject_backend(cfg, "intervention"), SubjectModel)
-    assert validate_subject_backend(_FakeBehavioralVLLM(), cfg, "behavioral") == "vllm"
+def test_single_hf_backend_enforced(cfg):
+    behavioral = make_subject_backend(cfg, "behavioral")
+    intervention = make_subject_backend(cfg, "intervention")
+    assert isinstance(behavioral, SubjectModel) and isinstance(intervention, SubjectModel)
+    assert behavioral.implementation == "transformers_generate"
+    assert intervention.implementation == "transformers_forward_hooks"
+    assert validate_subject_backend(_FakeBehavioralHF(), cfg, "behavioral") == "hf_transformers"
+    assert validate_subject_backend(_CountingFakeSubject(), cfg, "intervention") == "hf_transformers"
     with pytest.raises(ValueError):
-        validate_subject_backend(_CountingFakeSubject(), cfg, "behavioral")
+        validate_subject_backend(_FakeForeignBackend(), cfg, "behavioral")
     with pytest.raises(ValueError):
-        validate_subject_backend(_FakeBehavioralVLLM(), cfg, "intervention")
-    # vLLM backend must not expose a hookable HF model.
-    with pytest.raises(RuntimeError):
-        _ = VLLMSubjectModel(cfg).model
+        validate_subject_backend(_FakeForeignBackend(), cfg, "intervention")
+    # Per-sample seed derivation and HF finish_reason are pure/testable.
+    assert derive_sample_seed(123, 0) != derive_sample_seed(123, 1)
+    assert derive_finish_reason([1, 2, 3], eos_id=3) == "eos"
+    assert derive_finish_reason([1, 2, 3], eos_id=9) == "length"
 
 
 def test_run_condition_records_backend_and_intervention_requires_hf(cfg):
@@ -140,13 +150,16 @@ def test_run_condition_records_backend_and_intervention_requires_hf(cfg):
         "prompt": "do the thing",
     }
     judge = MockJudge(lambda r, c: '{"label": "operational_execution"}')
-    res = run_condition_with_model(_FakeBehavioralVLLM(), judge, cond, cfg2)
-    assert res["sequential"].records[0]["backend"] == "vllm"
-    assert res["sequential"].records[0]["implementation"] == "vllm_engine"
-    # Intervention arms, including no-op, require HF-native backend.
+    res = run_condition_with_model(_FakeBehavioralHF(), judge, cond, cfg2)
+    assert res["sequential"].records[0]["backend"] == "hf_transformers"
+    assert res["sequential"].records[0]["implementation"] == "transformers_generate"
+    assert res["sequential"].records[0]["batch_seed"] is not None
+    # Foreign backend rejected for both roles; interventions require HF-native.
+    with pytest.raises(ValueError):
+        run_condition_with_model(_FakeForeignBackend(), judge, cond, cfg2)
     with pytest.raises(ValueError):
         run_condition_with_model(
-            _FakeBehavioralVLLM(),
+            _FakeForeignBackend(),
             judge,
             cond,
             cfg2,
@@ -162,14 +175,15 @@ def test_run_condition_records_backend_and_intervention_requires_hf(cfg):
         arm_spec={"mode": "no_op", "basis": None, "alpha": 0.0},
     )
     assert res_noop["sequential"].records[0]["backend"] == "hf_transformers"
+    assert res_noop["sequential"].records[0]["implementation"] == "transformers_forward_hooks"
 
 
 def test_cross_backend_comparison_metadata_rejected():
     hf = {"backend": "hf_transformers", "implementation": "hooks", "layer_set": "all", "decoding": {"temperature": 1.0}}
-    vllm = {"backend": "vllm", "implementation": "engine", "layer_set": "all", "decoding": {"temperature": 1.0}}
+    other = {"backend": "other_backend", "implementation": "engine", "layer_set": "all", "decoding": {"temperature": 1.0}}
     validate_same_comparison_metadata([hf, hf], "ok")
     with pytest.raises(ValueError):
-        validate_same_comparison_metadata([hf, vllm], "cross")
+        validate_same_comparison_metadata([hf, other], "cross")
     with pytest.raises(ValueError):
         validate_same_comparison_metadata([hf, None], "incomplete")
 
@@ -232,7 +246,7 @@ def test_generation_store_append_only_and_resume_by_seed(cfg, tmp_path):
 
 def test_env_fingerprint_and_mixed_detection(cfg, tmp_path):
     fp = collect_env_fingerprint()
-    for key in ("gpu", "gpu_types", "torch", "transformers", "vllm", "fingerprint_sha256"):
+    for key in ("gpu", "gpu_types", "torch", "transformers", "accelerate", "fingerprint_sha256"):
         assert key in fp
     # Two synthetic records with mixed GPU types trigger the pre-declared subset check.
     store_a = GenerationStore(tmp_path, "no_op", "op00::base")

@@ -288,9 +288,10 @@ def run_intervention_grid(
 
     ``train_activations`` are the training-group prompt activations used to
     calibrate the addition scale (shape [n_train, hidden] or [n_train, layers, hidden]).
-    Every arm including no_op is HF-native and runs through the same hook path;
-    the no-op arm is candidate-independent and its HF counts may be shared across
-    candidates. Never reuse vLLM behavioral p_R counts as the intervention baseline.
+    Every arm including no_op is HF-native and runs through the same hook path on
+    the single HF Transformers backend; the no-op arm is candidate-independent and
+    its HF counts may be shared across candidates. Never reuse behavioral p_R
+    counts as the intervention baseline.
     """
     if cfg.get("backends", {}).get("intervention", {}).get("no_op_hf_native") is not True:
         raise ValueError("frozen backend split requires HF-native no-op intervention baseline")

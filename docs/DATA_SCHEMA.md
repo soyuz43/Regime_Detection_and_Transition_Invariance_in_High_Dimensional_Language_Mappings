@@ -51,16 +51,20 @@ Written per completion. Required fields: `condition_id`, `operation_id`,
 interventions `candidate` / `arm`.
 
 Amendments before main freeze: records also carry `batch_index`, `backend`
-(`vllm` for Q0 behavioral; `hf_transformers` for all Q1c/Q2 intervention arms
-including `no_op`), `implementation`, `layer_set`, and per-generation
-`env_fingerprint` (GPU, torch, transformers, vLLM versions).
+(`hf_transformers` for all Q0 behavioral and Q1c/Q2 intervention arms including
+`no_op`), `implementation` (`transformers_generate` for behavioral;
+`transformers_forward_hooks` for interventions/no-op), `layer_set`, and
+per-generation `env_fingerprint` (GPU, torch, transformers, and accelerate if
+present). `seed` is the per-completion seed derived from `batch_seed`;
+`finish_reason` is `eos` or `length`. Optional `output_hidden_states` is off by
+default, so no full hidden-state tensors are stored per completion.
 
 ## 3b. Resumable Colab checkpoint JSONL
 
 - Path layout: `<checkpoint_root>/generations/<arm>/<cell>/batch_<index>.jsonl`.
 - Append-only JSONL per `(arm, cell, batch)`; writers use `newline='\n'`.
-- Resume is idempotent by `(seed, sample_index)`: completed seeds are reused, not
-  regenerated; only missing records are appended.
+- Resume is idempotent by `(seed, sample_index)` (per-completion seed): completed
+  seeds are reused, not regenerated; only missing records are appended.
 - Step 1 smoke-test output is appended under `<checkpoint_root>/debug/` with
   `mode: "debug"`, `excluded_from_inference: true`, and never enters inference.
 
