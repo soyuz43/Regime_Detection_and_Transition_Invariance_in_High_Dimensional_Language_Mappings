@@ -89,17 +89,29 @@ Structural edits leave the orbit by flipping one structural attribute.
    backend family. Temperature 1.0 / top-p 1.0. No cross-backend comparisons;
    `no_op_hf_native` and `forbid_cross_backend_comparisons` remain guards
    (trivially satisfied). No vLLM dependency.
-6. **Candidate budget order.** DiM → probe/subspace → cone; stop when remaining
+6. **Candidate budget order (G0/G1 approved).** Committed budget: DiM → probe
+   (2 candidates, shared no-op; 337,920 max generations). Cone is pre-declared
+   stretch/optional (full-bank theoretical max 418,560); stop when remaining
    budget is less than estimated cost of the next candidate; unrun candidates
-   are reported as untested scope; cone is pre-declared stretch/optional.
-7. **Annotation branch (BLOCKING human decision before main freeze).** Current
-   config has `annotation.rater_branch: 2` with `min_pass_gap_days: 14` (one
-   human, two passes ≥14 days apart). The human must confirm whether to keep
-   this or switch to branch 1 (second human, no wait) or a shorter branch-2 gap;
-   do not change unilaterally. See `docs/PRE_FREEZE_AUDIT.md`.
+   are reported as untested scope. Confirm at pilot.
+7. **Annotation branch (G0/G1 approved).** `annotation.rater_branch: 2` (one
+   human, solo) with `min_pass_gap_days: 7`. Gold rule: pass-1 is reference;
+   pass-1 vs pass-2 κ is reliability; disagreements are boundary cases
+   (adjudicate to final gold if desired); nothing is dropped. State the ~1-week
+   intra-rater limitation with all H1 results.
 8. **Canonical hashing.** Read bytes, normalize CRLF/lone CR to LF, then SHA-256
    (`read_bytes_normalize_crlf_and_cr_to_lf_then_sha256`). Python writers use
    `newline='\n'`; freeze writes only `manifests/freeze_v1.json`.
+
+## Private authoring workspace (G2)
+
+Rendered prompts live **outside** the repository in a sibling directory
+(`../regime_detection_private/`), never in this working tree even if ignored.
+Layout: `operations.jsonl`, `conditions.jsonl` (later), `manipulation/`,
+`pilot/`, `hashes/`. Only abstract specs, schemas, hashes, and aggregate reports
+may be committed; `git ls-files` must contain no rendered prompts. The private
+spot-check/report gate (G2) must be approved before pilot, manipulation sweep,
+validation, or main freeze.
 
 ## Working conventions
 

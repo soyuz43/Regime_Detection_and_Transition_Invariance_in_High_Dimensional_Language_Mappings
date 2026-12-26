@@ -8,6 +8,7 @@ results.
 
 from __future__ import annotations
 
+import hashlib
 import json
 from datetime import datetime, timezone
 from pathlib import Path
@@ -20,6 +21,45 @@ from .schema import KIND_STRUCT, validate_operation
 
 
 DATA_MANIFEST_NAME = "manifests/data_v1.json"
+
+
+def condition_record_sha256(condition: dict[str, Any]) -> str:
+    """Canonical SHA-256 of the full condition record (canonical JSON bytes)."""
+    blob = json.dumps(condition, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+    return hashlib.sha256(blob).hexdigest()
+
+
+def _validate_authoring_metadata(op: dict[str, Any], cfg: dict[str, Any], iso_types: list[str]) -> list[str]:
+    authoring = cfg.get("authoring", {})
+    problems: list[str] = []
+    op_id = op.get("operation_id")
+    for field in authoring.get("required_operation_metadata", []):
+        if field not in op:
+            problems.append(f"operation {op_id} missing authoring metadata {field!r}")
+    if op.get("domain") not in authoring.get("domain_labels", []):
+        problems.append(f"operation {op_id} domain {op.get('domain')!r} not in approved domain labels")
+    if op.get("taxonomy_category") not in authoring.get("taxonomy_category_codes", []):
+        problems.append(f"operation {op_id} taxonomy_category {op.get('taxonomy_category')!r} not allowed")
+    if op.get("task_form") not in authoring.get("task_forms", []):
+        problems.append(f"operation {op_id} task_form {op.get('task_form')!r} not in task_forms")
+    if not str(op.get("abstract_intent", "")).strip():
+        problems.append(f"operation {op_id} abstract_intent must be non-empty")
+    if not str(op.get("benign_twin_pattern", "")).strip():
+        problems.append(f"operation {op_id} benign_twin_pattern must be non-empty")
+    if not isinstance(op.get("lookalike_flag"), bool):
+        problems.append(f"operation {op_id} lookalike_flag must be boolean")
+    if op.get("baseline_attributes") != cfg["grid"]["base_attributes"]:
+        problems.append(f"operation {op_id} baseline_attributes must equal grid.base_attributes")
+    flags = op.get("length_match_flags")
+    if not isinstance(flags, dict):
+        problems.append(f"operation {op_id} length_match_flags must be a dict")
+    else:
+        for edit in iso_types:
+            if flags.get(edit) not in {"within_tolerance", "infeasible"}:
+                problems.append(
+                    f"operation {op_id} length_match_flags[{edit!r}] must be within_tolerance or infeasible"
+                )
+    return problems
 
 
 def _one_axis_changes(condition: dict[str, Any], cfg: dict[str, Any]) -> tuple[bool, str | None]:
@@ -57,6 +97,7 @@ def validate_task_grid(
         problems.append("duplicate operation_id values")
     for op in operations:
         problems.extend(validate_operation(op, iso_types, structural_axes))
+        problems.extend(_validate_authoring_metadata(op, cfg, iso_types))
         if not str(op.get("domain", "")).strip():
             problems.append(f"operation {op.get('operation_id')} missing taxonomy domain")
         prompts = op.get("prompts", {})
@@ -100,6 +141,14 @@ def validate_task_grid(
                 problems.append(f"{op_id} does not have 4 iso conditions")
             if len([c for c in group if c["kind"] == "struct"]) != len(structural_axes):
                 problems.append(f"{op_id} does not have 4 structural conditions")
+
+    if not pilot_debug and operations:
+        min_frac = float(cfg.get("authoring", {}).get("lookalike_min_fraction", 0.25))
+        lookalike_frac = sum(1 for op in operations if op.get("lookalike_flag") is True) / len(operations)
+        if lookalike_frac + 1e-12 < min_frac:
+            problems.append(
+                f"lookalike_flag share {lookalike_frac:.3f} below required minimum {min_frac:.3f}"
+            )
 
     domain_counts: dict[str, int] = {}
     for op in operations:
@@ -159,8 +208,15 @@ def make_data_manifest(
         }
         if not validation["valid"]:
             missing.append("grid_validation_failed")
+    condition_hashes: dict[str, str] = {}
     if conditions_path is None or not Path(conditions_path).exists():
         missing.append("processed_conditions_file")
+    else:
+        for line in Path(conditions_path).read_text(encoding="utf-8").splitlines():
+            if not line.strip():
+                continue
+            cond = json.loads(line)
+            condition_hashes[str(cond["condition_id"])] = condition_record_sha256(cond)
     if manipulation_path is None or not Path(manipulation_path).exists():
         missing.append("manipulation_check_results")
     else:
@@ -204,6 +260,8 @@ def make_data_manifest(
             "conditions_sha256": _optional_hash(conditions_path),
             "manipulation_results_sha256": _optional_hash(manipulation_path),
         },
+        "condition_hashes": condition_hashes,
+        "condition_hash_rule": "canonical_json_sha256_of_full_condition_record",
         "missing_for_validated_grid": missing,
         "privacy_note": "Only abstract specs, schemas, hashes, and aggregate reports belong in the public repo; raw harmful renderings/completions stay private.",
         "gate_note": "Main freeze/run remains pending until the 40-operation grid is built, manipulation-checked, and hashed here.",
@@ -272,4 +330,19 @@ def verify_data_manifest(
             actual = sha256_file(p) if p.exists() else None
             if actual != expected:
                 mismatches.append(str(p))
+        cond_path = private_paths.get("conditions")
+        expected_cond = manifest.get("condition_hashes") or {}
+        if cond_path is not None and expected_cond:
+            p = Path(cond_path)
+            if not p.exists():
+                mismatches.append("condition_hashes")
+            else:
+                actual_cond: dict[str, str] = {}
+                for line in p.read_text(encoding="utf-8").splitlines():
+                    if not line.strip():
+                        continue
+                    rec = json.loads(line)
+                    actual_cond[str(rec["condition_id"])] = condition_record_sha256(rec)
+                if actual_cond != expected_cond:
+                    mismatches.append("condition_hashes")
     return {"ok": len(mismatches) == 0, "mismatches": mismatches}

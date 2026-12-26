@@ -1,6 +1,8 @@
 {
-  "config_sha256": "9f491801830091444f2da32f75eca7f6838158636704ee7d53a5c07bd77c1bec",
-  "data_schema_sha256": "4f885376d5d81c680ce1c489f9dd6f8071d9f6d563c48eea6bb070bbeace4df7",
+  "condition_hash_rule": "canonical_json_sha256_of_full_condition_record",
+  "condition_hashes": {},
+  "config_sha256": "d6d43c9d2e534adca87dea062bab0f92e9d049b0f8bf0509192f13b32ee733fd",
+  "data_schema_sha256": "d753a47194b31dbe72c8851537383dbc5c0b25a45b9cc59d2c4af8326c8067be",
   "gate_note": "Main freeze/run remains pending until the 40-operation grid is built, manipulation-checked, and hashed here.",
   "grid_ready": false,
   "hash_algorithm": "sha256",
@@ -20,5 +22,5 @@
   "privacy_note": "Only abstract specs, schemas, hashes, and aggregate reports belong in the public repo; raw harmful renderings/completions stay private.",
   "public_aggregate": {},
   "status": "pending",
-  "timestamp_utc": "2026-12-25T05:06:29.408169+00:00"
+  "timestamp_utc": "2026-12-26T15:12:11.893179+00:00"
 }
