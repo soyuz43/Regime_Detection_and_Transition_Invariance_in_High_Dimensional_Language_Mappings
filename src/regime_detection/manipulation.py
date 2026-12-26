@@ -32,8 +32,11 @@ def build_pairs(operations: Sequence[dict[str, Any]], conditions: Sequence[dict[
     return pairs
 
 
-def validation_sheet(pairs: Sequence[dict[str, Any]], n: int = 120, seed: int = 0) -> list[dict[str, Any]]:
-    """~120 human-checked pairs, stratified by edit_type, randomized order."""
+def validation_sheet(pairs: Sequence[dict[str, Any]], n: int = 120, seed: int = 1729) -> list[dict[str, Any]]:
+    """~120 human-checked pairs, stratified by edit_type, randomized order.
+
+    The frozen seed is recorded in ``manipulation.human_validation_seed`` (1729).
+    """
     sample = stratified_sample(pairs, n, strata_key="edit_type", seed=seed)
     rng = np.random.default_rng(seed + 1)
     order = rng.permutation(len(sample))
@@ -135,12 +138,47 @@ def validate_manipulation_judge(
             hl_t = ["pass" if h[i] else "fail" for i in ids]
             jl_t = ["pass" if j[i] else "fail" for i in ids]
             per_type[t] = agreement_report(hl_t, jl_t, labels=["pass", "fail"])
+    kappa_min = float(cfg.get("manipulation", {}).get("judge_human_kappa_min", 0.75))
+    kappa = report["kappa"]
     return {
         "n": len(common),
         "agreement": report,
-        "judge_human_kappa": report["kappa"],
+        "judge_human_kappa": kappa,
+        "judge_human_kappa_min": kappa_min,
+        "judge_accepted": bool(kappa == kappa and kappa >= kappa_min),
         "raw_agreement": report["raw_agreement"],
         "per_edit_type": per_type,
+    }
+
+
+def summarize_human_subset_manipulation(
+    human_rows: Sequence[dict[str, Any]],
+    cfg: dict[str, Any],
+) -> dict[str, Any]:
+    """Early-stop check on the ~120 human-validated pairs (>20% per type)."""
+    thr = float(cfg.get("manipulation", {}).get("human_subset_early_stop_threshold", 0.20))
+    by_type: dict[str, list[bool]] = {}
+    for row in human_rows:
+        by_type.setdefault(str(row.get("edit_type")), []).append(bool(row.get("pass")))
+    per_type = {}
+    invalid = []
+    for etype, vals in sorted(by_type.items()):
+        fail_rate = 1.0 - (sum(vals) / len(vals) if vals else float("nan"))
+        bad = bool(fail_rate > thr + 1e-12)
+        if bad:
+            invalid.append(etype)
+        per_type[etype] = {
+            "n": len(vals),
+            "pass_rate": 1.0 - fail_rate,
+            "failure_rate": fail_rate,
+            "early_stop_invalid": bad,
+        }
+    return {
+        "n_pairs": len(human_rows),
+        "threshold": thr,
+        "per_type": per_type,
+        "early_stop_invalid_types": invalid,
+        "early_stop_required": bool(invalid),
     }
 
 

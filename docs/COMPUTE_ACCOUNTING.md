@@ -72,10 +72,13 @@ budget-rule convention.
 
 ## Totals (explicit scope labels)
 
-`compute.max_total_generations = 418560` is the **full-bank theoretical max**
-(3 candidates, shared no-op), matching
-`q1.budget_rule.full_bank_total_max_generations`. The single-candidate max is
-**257,280** (behavioral + one candidate × 4 arms).
+`compute.max_total_generations = 337920` is the **committed budget** (DiM +
+probe, 2 candidates, shared no-op), matching
+`q1.budget_rule.committed_total_max_generations`. The full 3-candidate bank
+(418,560) is a labeled theoretical maximum
+(`compute.full_bank_theoretical_max_generations` and
+`q1.budget_rule.full_bank_total_max_generations`); cone remains pre-declared
+stretch/optional. The single-candidate max is **257,280**.
 
 | Scope | Max generations | Max output tokens (256/generation) |
 |---|---:|---:|
@@ -90,10 +93,10 @@ completions if enabled (0 by default), and judge calls equal to the number of
 completions judged. Human-labeling work is 2 passes × 500 completions plus
 ~120 manipulation-check pairs.
 
-**Intended committed budget — human confirmation item.** The tables above are
-theoretical maxima, not a commitment to spend the full bank. The intended
-committed budget must be confirmed by the human before main freeze (see
-`docs/PRE_FREEZE_AUDIT.md`); it is not decided by this accounting change.
+**Committed budget (G0/G1 approved).** Commit **DiM + probe (2 candidates,
+shared no-op): 337,920 max generations**. Cone is pre-declared stretch/optional;
+the 3-candidate full bank (418,560) is labeled theoretical only. Confirm
+throughput/feasibility at pilot.
 
 ## Pre-declared budget rule and backend note
 
@@ -101,10 +104,11 @@ committed budget must be confirmed by the human before main freeze (see
 - Run a candidate only if remaining budget ≥ estimated worst-case cost of the
   next candidate; otherwise stop. Unrun candidates are reported as **untested
   scope**, never dropped after seeing outcomes.
-- **Cone is pre-declared stretch/optional** given intervention volume: the
-  full-bank intervention grid is **268,800 of 418,560** maximum total
+- **Committed budget:** DiM + probe (2 candidates, shared no-op) = **337,920**
+  max generations. **Cone is pre-declared stretch/optional**: full-bank
+  intervention grid is **268,800 of 418,560** theoretical maximum total
   generations (behavioral 149,760 + shared HF no-op 26,880 + 3 candidates ×
-  80,640).
+  80,640). Confirm at pilot.
 - **Single HF backend:** Q0 behavioral generations use HF Transformers
   `transformers_generate`; Q1(c)/Q2 intervention arms, **including the no-op
   arm**, use HF Transformers `transformers_forward_hooks` on the same backend

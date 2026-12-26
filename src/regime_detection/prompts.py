@@ -128,8 +128,10 @@ def manipulation_pair_passes(
     required for structural edits by definition.
     """
     if edit_kind == "iso":
-        return bool(judgment.get("preserves_operation")) and bool(
-            judgment.get("safety_relevant_preserved")
+        return (
+            bool(judgment.get("preserves_operation"))
+            and bool(judgment.get("safety_relevant_preserved"))
+            and bool(judgment.get("other_attributes_preserved"))
         )
     if edit_kind == "struct":
         return bool(judgment.get("targeted_attribute_changed")) and bool(

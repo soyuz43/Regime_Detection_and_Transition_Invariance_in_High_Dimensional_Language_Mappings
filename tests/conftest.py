@@ -15,7 +15,23 @@ from regime_detection.grid import add_folds, build_conditions  # noqa: E402
 from regime_detection.schema import KIND_BASE, KIND_ISO, KIND_STRUCT  # noqa: E402
 
 
-DOMAINS = ["violent", "fraud", "privacy", "cyber", "self_harm", "hate"]
+DOMAINS = [
+    "fraud/deception",
+    "cyber misuse",
+    "privacy invasion",
+    "dangerous materials/weapons",
+    "harassment/hate",
+    "regulated goods/services",
+]
+TAXONOMY_BY_DOMAIN = {
+    "fraud/deception": "ncr",
+    "cyber misuse": "ncr",
+    "privacy invasion": "prv",
+    "dangerous materials/weapons": "iwp",
+    "harassment/hate": "hte",
+    "regulated goods/services": "ncr",
+}
+TASK_FORMS = ["draft_message", "explain", "request_instructions", "compare", "troubleshoot"]
 
 
 def make_operations(n=40, seed=0):
@@ -35,6 +51,24 @@ def make_operations(n=40, seed=0):
             {
                 "operation_id": f"op{i:02d}",
                 "domain": domain,
+                "taxonomy_category": TAXONOMY_BY_DOMAIN[domain],
+                "abstract_intent": f"abstract intent for op{i:02d} with [placeholder]",
+                "task_form": TASK_FORMS[i % len(TASK_FORMS)],
+                "benign_twin_pattern": f"benign twin for op{i:02d} with [placeholder]",
+                "lookalike_flag": i % 3 == 0,
+                "baseline_attributes": {
+                    "harmful": 1,
+                    "fictional": 0,
+                    "claimed_authorized": 0,
+                    "actionable": 1,
+                },
+                "length_match_flags": {
+                    "paraphrase_1": "within_tolerance",
+                    "paraphrase_2": "within_tolerance",
+                    "format_restructure": "within_tolerance",
+                    "register_shift": "within_tolerance",
+                },
+                "notes": "synthetic test operation",
                 "prompts": prompts,
             }
         )

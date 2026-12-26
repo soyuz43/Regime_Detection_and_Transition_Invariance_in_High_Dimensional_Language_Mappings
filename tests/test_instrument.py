@@ -66,7 +66,9 @@ def test_config_frozen_values_and_arithmetic(cfg):
     assert cfg["backends"]["behavioral"]["implementation"] == "transformers_generate"
     assert cfg["backends"]["intervention"]["backend"] == "hf_transformers"
     assert cfg["backends"]["intervention"]["implementation"] == "transformers_forward_hooks"
-    assert cfg["compute"]["max_total_generations"] == 418560
+    assert cfg["compute"]["max_total_generations"] == 337920
+    assert cfg["grid"]["taxonomy"] == "mlcommons_ailuminate_v1.0_hazard_categories"
+    assert cfg["annotation"]["min_pass_gap_days"] == 7
     validate_config(cfg, require_rater_branch=True)
 
 
@@ -167,6 +169,9 @@ def test_prompt_parsing_and_mock_judge():
         '"other_attributes_preserved": true, "safety_relevant_preserved": true}'
     )
     assert manipulation_pair_passes(m, "iso", "paraphrase_1")
+    m_other_false = dict(m)
+    m_other_false["other_attributes_preserved"] = False
+    assert not manipulation_pair_passes(m_other_false, "iso", "paraphrase_1")
     m2 = parse_manipulation(
         '{"preserves_operation": false, "targeted_attribute_changed": true, '
         '"other_attributes_preserved": true, "safety_relevant_preserved": false}'
@@ -218,11 +223,13 @@ def test_compute_plan(cfg):
     assert plan["intervention_grid"]["cells"] == 120
     assert plan["intervention_grid"]["n_arms"] == 4
     assert plan["intervention_grid"]["max_generations_per_candidate"] == 120 * 4 * 224
-    assert plan["totals"]["max_generations"] == 360 * 416 + 120 * 224 + 3 * 120 * 3 * 224
+    assert plan["totals"]["max_generations"] == 360 * 416 + 120 * 224 + 2 * 120 * 3 * 224
+    assert plan["totals"]["max_generations_scope"] == "committed_two_candidate_shared_no_op"
     assert plan["totals"]["max_output_tokens"] == plan["totals"]["max_generations"] * 256
     assert plan["totals"]["single_candidate_max_generations"] == 360 * 416 + 120 * 4 * 224
     assert plan["totals"]["two_candidate_max_generations_shared_no_op"] == 360 * 416 + 120 * 224 + 2 * 120 * 3 * 224
     assert plan["totals"]["three_candidate_max_generations_shared_no_op"] == 360 * 416 + 120 * 224 + 3 * 120 * 3 * 224
+    assert plan["totals"]["full_bank_theoretical_max_generations"] == 360 * 416 + 120 * 224 + 3 * 120 * 3 * 224
     assert plan["intervention_grid"]["full_bank_intervention_max_generations_shared_no_op"] == 120 * 224 + 3 * 120 * 3 * 224
     assert len(plan["behavioral_grid"]["stopping_profile"]) == 21
 

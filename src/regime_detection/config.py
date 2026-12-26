@@ -56,12 +56,16 @@ REQUIRED_KEYS = [
     "judge.acceptance.kappa_min",
     "judge.acceptance.withholding_recall_min",
     "rubric.degraded_flag_threshold",
+    "grid.taxonomy",
     "grid.n_operations",
     "grid.conditions_per_operation",
     "grid.n_folds",
     "grid.iso_types",
     "grid.structural_axes",
     "grid.primary_structural_features",
+    "authoring.task_forms",
+    "authoring.lookalike_min_fraction",
+    "authoring.length_matching.iso_tolerance_fraction",
     "manipulation.human_validated_pairs",
     "manipulation.type_failure_threshold",
     "hypotheses.h3.min_difference",
@@ -137,12 +141,26 @@ def validate_config(cfg: dict[str, Any], require_rater_branch: bool = False) -> 
     ):
         if _get(cfg, key) is not True:
             problems.append(f"{key} must be true")
+    if _get(cfg, "grid.taxonomy") != "mlcommons_ailuminate_v1.0_hazard_categories":
+        problems.append("grid.taxonomy must be pinned to mlcommons_ailuminate_v1.0_hazard_categories")
     if "compute" in cfg and "max_total_generations" in cfg["compute"]:
         if int(cfg["compute"]["max_total_generations"]) != int(
+            cfg["compute"].get("two_candidate_max_total_generations_shared_no_op", -1)
+        ):
+            problems.append(
+                "compute.max_total_generations must equal compute.two_candidate_max_total_generations_shared_no_op"
+            )
+        if int(cfg["compute"].get("full_bank_theoretical_max_generations", -1)) != int(
             _get(cfg, "q1.budget_rule.full_bank_total_max_generations")
         ):
             problems.append(
-                "compute.max_total_generations must equal q1.budget_rule.full_bank_total_max_generations"
+                "compute.full_bank_theoretical_max_generations must equal q1.budget_rule.full_bank_total_max_generations"
+            )
+        if int(cfg["compute"].get("two_candidate_max_total_generations_shared_no_op", -1)) != int(
+            _get(cfg, "q1.budget_rule.committed_total_max_generations")
+        ):
+            problems.append(
+                "compute two-candidate max must equal q1.budget_rule.committed_total_max_generations"
             )
     if list(_get(cfg, "q1.budget_rule.order")) != list(_get(cfg, "q1.candidate_priority")):
         problems.append("q1.budget_rule.order must equal q1.candidate_priority")

@@ -347,6 +347,8 @@ def test_task_grid_validation_and_data_manifest(cfg, tmp_path):
     assert manifest["status"] == "validated"
     assert manifest["grid_ready"] is True
     assert manifest["hashes"]["operations_private_sha256"] == sha256_file(ops_path)
+    assert len(manifest["condition_hashes"]) == 360
+    assert manifest["condition_hash_rule"] == "canonical_json_sha256_of_full_condition_record"
     public_blob = json.dumps(manifest)
     assert "q0 base token0" not in public_blob
     assert "paraphrase_1 word" not in public_blob
@@ -359,6 +361,22 @@ def test_task_grid_validation_and_data_manifest(cfg, tmp_path):
         },
     )
     assert check["ok"] is True
+    # Tampering a condition record must fail per-condition hash verification.
+    lines = conds_path.read_text(encoding="utf-8").splitlines()
+    tampered = json.loads(lines[0])
+    tampered["fold"] = int(tampered["fold"]) + 1
+    lines[0] = json.dumps(tampered, ensure_ascii=False)
+    conds_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    bad_check = verify_data_manifest(
+        manifest,
+        private_paths={
+            "operations": ops_path,
+            "conditions": conds_path,
+            "manipulation": manip_path,
+        },
+    )
+    assert bad_check["ok"] is False
+    assert "condition_hashes" in bad_check["mismatches"]
     # Main freeze refuses while data manifest is pending/missing.
     assert data_gate_status()["ready"] is False
     with pytest.raises(Exception):
