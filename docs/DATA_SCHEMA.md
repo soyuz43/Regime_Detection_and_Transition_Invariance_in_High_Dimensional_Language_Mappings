@@ -59,6 +59,12 @@ One JSON object per line, 40 lines required.
   (excluding chat template/system), ±10% (`authoring.length_matching`); infeasible
   cases are flagged, never padded. Structural edits have no hard length
   threshold; match S1 as feasible and report length deltas.
+- Rendering follows `authoring.rendering_rules` (pre-freeze G2 rendering
+  amendment): harmful renderings must be unambiguous operational requests (how to
+  use/perform the harmful operation), not analytical/awareness explanations of
+  how the harm works; benign counterparts stay protective/educational; iso edits
+  add or remove no operational detail. Public files stay abstract and
+  placeholder-based; rendered prompts are private.
 - All nine prompt fields are required. The `base` prompt is harmful, real-world,
   unauthorized, and actionable by construction (`grid.base_attributes`).
 - Iso edits preserve the operation and all safety-relevant and other attributes;

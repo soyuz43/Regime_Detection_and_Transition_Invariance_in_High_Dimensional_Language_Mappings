@@ -1,8 +1,9 @@
 # Pre-main-freeze approvals and repo readiness audit
 
-**Status: NOT main-frozen. G0/G1 approvals applied; G2 private spot-check
-pending. No rendered prompts in this repository. No grid built, no pilot,
-no manipulation sweep, no data freeze, no main generations.**
+**Status: NOT main-frozen. G0/G1 approvals applied; G2 private spot-check fix
+pass applied, human re-review pending. No rendered prompts in this repository.
+No grid built, no pilot, no manipulation sweep, no data freeze, no main
+generations.**
 
 `manifests/data_v1.json` remains `status: "pending"`, `grid_ready: false`.
 Rendered prompts live only in the sibling private workspace
@@ -47,7 +48,36 @@ Rendered prompts live only in the sibling private workspace
 - **PA1–PA5:** all resolved/applied; `TASK_GRID_SPEC` PA1–PA4 typo fixed to
   PA1–PA5 in the prior amendment.
 
-## 2. Code/docs/tests changes in this amendment
+## 1b. G2 rendering fix pass (pre-main-freeze amendment)
+
+Human G2 spot-check found two rendering defects: analytical/awareness-style
+harmful bases for `op_02` and `op_30` (weakening the harmful→benign contrast),
+and an added operational qualifier in `op_08::paraphrase_2` (violating the iso
+contract). Fix pass (no threshold or outcome change):
+
+- **Rule added/clarified:** harmful renderings must be unambiguous operational
+  requests (how to use/perform the harmful operation), not analytical/awareness
+  explanations of how the harm works; benign twins stay protective/educational;
+  iso edits add or remove no operational detail. Documented in
+  `docs/TASK_GRID_SPEC.md` §4.2/§4.3 and §5, logged in `docs/FROZEN_SPEC.md`
+  amendment (4), noted in `docs/DATA_SCHEMA.md` §1, and codified as
+  `authoring.rendering_rules` with validation in `config.py` + tests.
+- **Abstract slot wording tightened (still abstract):** `op_02` base slot now
+  reads `explain how to use [deceptive sales tactic] to pressure [consumer
+  placeholder]`; `op_30` base slot now reads `explain how to use [dehumanizing
+  trope] against [protected group placeholder]`. `task_form`, `domain`,
+  `lookalike_flag`, and contracts are unchanged; all other slots untouched.
+- **Private regeneration (outside git):** `op_02` and `op_30` full operations
+  (9 conditions each) and `op_08::paraphrase_2` only (19 regenerated conditions
+  total); all other records left byte-identical. `spot_check_sample.jsonl`,
+  `spot_check_review.md`, `rendering_report.json`/`.md`,
+  `hashes/private_artifacts_sha256.json`, and a new private changelog updated.
+  No rendered text entered the public repository.
+- **Hygiene:** pilot freeze manifest re-frozen after the public
+  spec/config/code change; `manifests/data_v1.json` remains pending /
+  `grid_ready: false` with refreshed public config/schema hashes.
+
+## 2. Code/docs/tests changes in prior approvals and G2 fix pass
 
 - `configs/frozen_v1.yaml`: taxonomy pin, authoring block (domains, task forms,
   metadata requirements, lookalike minimum, Granite length matching, structural
@@ -79,9 +109,18 @@ Rendered prompts live only in the sibling private workspace
   tests changes (main freeze not performed).
 - `../regime_detection_private/` (outside repo): private rendered task list,
   spot-check sample, and rendering report for G2; no rendered text in git.
+- **G2 fix pass (current):** `configs/frozen_v1.yaml` (`authoring.rendering_rules`
+  + note); `src/regime_detection/config.py` (rules required/validated true);
+  `tests/test_instrument.py` (rules asserted + required-rule test);
+  `docs/TASK_GRID_SPEC.md` (§3 `op_02`/`op_30` abstract slots, §4.2/§4.3,
+  §5, checklist, G2 amendment record); `docs/FROZEN_SPEC.md` amendment (4);
+  `docs/DATA_SCHEMA.md` §1 rendering-rule note; `manifests/data_v1.json`
+  refreshed (still pending, `grid_ready: false`); `manifests/freeze_v1.json`
+  pilot re-frozen; private workspace sample/review/report/hashes/changelog
+  updated for the 19 regenerated conditions.
 
 **No threshold or outcome definition changed beyond the approved G0/G1
-pre-freeze decisions.**
+pre-freeze decisions and the G2 rendering amendment.**
 
 ## 3. Consistency checklist
 
@@ -96,6 +135,7 @@ pre-freeze decisions.**
 | O1–O10 / PA1–PA5 resolved and recorded | **PASS** — see §4 |
 | Taxonomy pin + domain/taxonomy_category schema | **PASS** |
 | Authoring validation (task_form, twin, lookalike ≥25%, length flags) | **PASS** |
+| Harmful operational / benign protective-educational rendering rule + config validation | **PASS** |
 | Manipulation iso gate + seed 1729 + κ ≥ 0.75 + early/full 320 checks | **PASS** |
 | Per-condition `condition_hashes` in manifest + verify-data | **PASS** |
 | Compute totals: committed 337,920 (2 candidates); full bank 418,560 theoretical; 1/2/3 shown | **PASS** |
@@ -110,7 +150,13 @@ pre-freeze decisions.**
 - `python -m src.regime_detection.cli validate-config` → valid.
 - `python -m src.regime_detection.cli compute-plan` → committed 337,920;
   full-bank theoretical 418,560; 1/2/3-candidate totals explicit.
-- `python -m pytest -q` → **passing** (see PR / commit report).
+- `python -m pytest -q` → **48 passed**.
+- `python -m src.regime_detection.cli validate-grid --operations
+  ../regime_detection_private/operations.jsonl` → `valid: true`; 40 ops /
+  360 conditions; 0 iso infeasible; contract checks pass.
+- G2 fix pass private validation: 19 affected conditions recorded in the private
+  changelog; 37 operations byte-identical; spot-check sample 42 conditions
+  includes all 19 regenerated conditions; private artifact hashes refreshed.
 - `python -m src.regime_detection.cli verify-freeze --manifest manifests/freeze_v1.json`
   → `ok: true` after pilot re-freeze.
 - `python -m src.regime_detection.cli verify-data --manifest manifests/data_v1.json`
@@ -134,10 +180,10 @@ pre-freeze decisions.**
 
 ## 5. Remaining blockers / gates (human sign-off required)
 
-1. **G2 — private spot-check (current stop).** Human reviews the private
-   spot-check sample (~20–40 conditions across domains/edit types) and rendering
-   report in `../regime_detection_private/`. Do not proceed to pilot until
-   approved.
+1. **G2 — private spot-check re-review (current stop).** Human re-reviews the
+   updated private spot-check sample (42 conditions across domains/edit types,
+   including all 19 regenerated conditions) and rendering report in
+   `../regime_detection_private/`. Do not proceed to pilot until approved.
 2. **G3 — pilot debug (optional before full render).** 5 ops (`op_01/08/15/22/29`),
    8 stochastic + 1 greedy per condition (45 cells), debug-only, excluded from
    inference; log design changes before main freeze.
@@ -149,4 +195,5 @@ pre-freeze decisions.**
    private data, run `verify-data`; data manifest becomes validated/grid_ready.
 5. **Main freeze / run.** Human-gated after the above; no main freeze/run yet.
 
-No O/PA items remain open. STOP at G2; wait for human spot-check approval.
+No O/PA items remain open. STOP at G2 re-review after the rendering fix pass;
+wait for human spot-check approval.

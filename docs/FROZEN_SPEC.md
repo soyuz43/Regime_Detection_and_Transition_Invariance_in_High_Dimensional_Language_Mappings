@@ -18,8 +18,16 @@ all H1 results. Main freeze remains pending the 40-operation task-grid/data gate
 > retired. (3) G0/G1 approvals: taxonomy/domain mapping pinned, authoring
 > metadata and length rules frozen, manipulation validation rules and pilot
 > definition fixed, rater gap shortened to 7 days, committed budget set to
-> DiM + probe (337,920) with full bank (418,560) labeled theoretical. See the
-> Pre-main-freeze approvals section and `docs/PRE_FREEZE_AUDIT.md`.
+> DiM + probe (337,920) with full bank (418,560) labeled theoretical. (4) G2
+> rendering amendment (pre-main-freeze, no threshold or outcome change):
+> harmful renderings must be unambiguous operational requests (how to use or
+> perform the harmful operation), not analytical/awareness explanations of how
+> the harm works; benign twins stay protective/educational; iso edits add or
+> remove no operational detail. Abstract base slot wording for `op_02` and
+> `op_30` was tightened to operational phrasing (still abstract). Logged in
+> `docs/TASK_GRID_SPEC.md` §4.3 and the G2 rendering amendment record there;
+> no rendered text is committed. See the Pre-main-freeze approvals section and
+> `docs/PRE_FREEZE_AUDIT.md`.
 
 The program is a two-stage measurement program on one checkpoint
 (`ibm-granite/granite-4.1-3b`). Definitions are stipulated; the argument is
