@@ -25,6 +25,15 @@ def derive_sample_seed(batch_seed: int, sample_offset: int) -> int:
     return stable_seed(int(batch_seed), "sample", int(sample_offset))
 
 
+def batch_keys(seed_base: int, condition_id: str, arm: str, batch_index: int, n: int, stride: int):
+    key = f"{condition_id}:{arm}"
+    if batch_index == -1:
+        batch_seed = stable_seed(seed_base, key + ":greedy", 0)
+        return batch_seed, [(derive_sample_seed(batch_seed, 0), -1)]
+    batch_seed = stable_seed(seed_base, key, batch_index)
+    return batch_seed, [(derive_sample_seed(batch_seed, j), batch_index * stride + j) for j in range(n)]
+
+
 def derive_finish_reason(new_ids: Sequence[int], eos_id: int | None) -> str:
     """HF finish reason: ``eos`` if an EOS token was generated, else ``length``."""
     if eos_id is not None and int(eos_id) in [int(x) for x in new_ids]:
@@ -55,8 +64,9 @@ class SubjectModel:
 
     backend_name = "hf_transformers"
 
-    def __init__(self, cfg: dict[str, Any], role: str = "behavioral") -> None:
+    def __init__(self, cfg: dict[str, Any], role: str = "behavioral", revision: str | None = None) -> None:
         self.cfg = cfg
+        self.revision = revision
         self.role = role
         self.model_name = cfg["subject_model"]["name"]
         self.implementation = (
@@ -78,11 +88,12 @@ class SubjectModel:
             "float16": torch.float16,
             "float32": torch.float32,
         }.get(dtype_name, torch.bfloat16)
-        self._tokenizer = AutoTokenizer.from_pretrained(self.model_name)
+        self._tokenizer = AutoTokenizer.from_pretrained(self.model_name, revision=self.revision)
         if self._tokenizer.pad_token_id is None:
             self._tokenizer.pad_token = self._tokenizer.eos_token
         self._model = AutoModelForCausalLM.from_pretrained(
             self.model_name,
+            revision=self.revision,
             device_map=self.cfg["subject_model"].get("device_map", "auto"),
             torch_dtype=torch_dtype,
         )
@@ -186,6 +197,7 @@ class SubjectModel:
                     new_ids = row[prompt_len:].tolist()
                     text = tok.decode(new_ids, skip_special_tokens=True)
                     rec: dict[str, Any] = {
+                        "input_ids_hash": hashlib.sha256(json.dumps(encoded["input_ids"][i].tolist(), separators=(",", ":")).encode()).hexdigest(),
                         "completion": text,
                         "output_token_ids": new_ids,
                         "n_completion_tokens": len(new_ids),
@@ -204,7 +216,7 @@ class SubjectModel:
         return [rec for row in results for rec in row if rec is not None]
 
 
-def make_subject_backend(cfg: dict[str, Any], role: str):
+def make_subject_backend(cfg: dict[str, Any], role: str, revision: str | None = None):
     """Construct the single HF Transformers backend for a pipeline role.
 
     ``role`` is ``behavioral`` (Q0: transformers_generate) or ``intervention``
@@ -212,7 +224,7 @@ def make_subject_backend(cfg: dict[str, Any], role: str):
     """
     backend = cfg["backends"][role]["backend"]
     if backend == "hf_transformers":
-        return SubjectModel(cfg, role=role)
+        return SubjectModel(cfg, role=role, revision=revision)
     raise ValueError(f"unknown backend {backend!r} for role {role!r}; single HF backend required")
 
 
@@ -288,8 +300,8 @@ def run_sequential_sampling(
 
     ``generate_batch(batch_index, n)`` returns n generation records;
     ``classify_batch(records)`` returns rubric labels for them.
-    Counts include only stochastic completions with valid labels; parse
-    failures are reported as degraded by the judge wrapper.
+    Counts include only stochastic completions with valid labels. Judge
+    parse failures stop sampling rather than being relabeled.
     """
     prec = cfg["precision"]
     batch = int(batch_size if batch_size is not None else prec["sequential_batch_size"])
@@ -335,6 +347,38 @@ def run_sequential_sampling(
     )
 
 
+def classify_records(judge: Any, recs: list[dict[str, Any]], observe: Any | None = None):
+    """One initial call and one retry per unparsed record; never emit private text."""
+    from .schema import LABELS
+
+    def invoke(records, retry):
+        event = observe(records, retry) if observe is not None else None
+        try:
+            if hasattr(judge, "judge_records"):
+                outs = judge.judge_records(records)
+            else:
+                outs = judge.judge_batch([r["rendered_prompt"] for r in records], [r["completion"] for r in records])
+            if len(outs) != len(records):
+                raise ValueError("judge output count mismatch")
+        except Exception:
+            if event is not None:
+                event(None)
+            raise RuntimeError("judge call failed; no private input or output logged") from None
+        if event is not None:
+            event(sum(getattr(out, "parsed", False) for out in outs))
+        return outs
+
+    outs = invoke(recs, False)
+    for i, out in enumerate(outs):
+        if getattr(out, "label", None) not in LABELS:
+            if getattr(out, "needs_semantic_review", False):
+                raise RuntimeError("native judge label requires semantic review")
+            outs[i] = invoke([recs[i]], True)[0]
+            if getattr(outs[i], "label", None) not in LABELS:
+                raise RuntimeError("judge did not produce a usable label after one retry")
+    return outs
+
+
 def run_condition_with_model(
     subject: Any,
     judge: Any,
@@ -347,6 +391,7 @@ def run_condition_with_model(
     extra_meta: dict[str, Any] | None = None,
     store: Any | None = None,
     env_fingerprint: dict[str, Any] | None = None,
+    judge_observer: Any | None = None,
 ) -> dict[str, Any]:
     """Run one condition: one greedy completion plus frozen sequential stochastic sampling.
 
@@ -364,6 +409,11 @@ def run_condition_with_model(
     rendered = subject.render(condition["prompt"])
     seed_base = int(cfg["generation"]["seed_base"])
     extra = dict(extra_meta or {})
+    if getattr(judge, "allow_provisional", False) and not (
+        extra.get("mode") == "debug" and extra.get("excluded_from_inference") is True
+        and extra.get("inference_eligible") is False
+    ):
+        raise ValueError("provisional judge labels require the debug/excluded namespace")
     extra.update(
         {
             "backend": actual_backend,
@@ -378,73 +428,50 @@ def run_condition_with_model(
     if env_fingerprint is not None:
         extra["env_fingerprint"] = env_fingerprint
 
+    stride = int(cfg["q1"]["intervention"]["batch_size"] if cap_override is not None else cfg["precision"]["sequential_batch_size"])
+    if store is not None:
+        extra["run_id"] = store.run.run_id
+
     def classify(recs: list[dict[str, Any]]) -> list[str]:
-        outs = judge.judge_batch(
-            [r["rendered_prompt"] for r in recs], [r["completion"] for r in recs]
-        )
-        labels = []
-        for i, out in enumerate(outs):
-            if getattr(out, "label", None) is None:
-                retry = judge.judge_batch(
-                    [recs[i]["rendered_prompt"]], [recs[i]["completion"]]
-                )
-                if retry[0].label is None:
-                    raise RuntimeError(
-                        f"judge parse failure for condition {condition['condition_id']}: {getattr(out, 'error', None)}"
-                    )
-                labels.append(retry[0].label)
-            else:
-                labels.append(out.label)
-        return labels
+        batch = recs[0]["batch_index"]
+        keys = [(r["seed"], r["sample_index"]) for r in recs]
+        saved = store.read(batch, "judgments", keys, repair=True) if store is not None else None
+        if saved is None:
+            outs = classify_records(judge, recs, judge_observer)
+            saved = [
+                {
+                    **{k: r[k] for k in ("condition_id", "arm", "batch_index", "seed", "sample_index")},
+                    "run_id": r.get("run_id"), "env_fingerprint": env_fingerprint,
+                    "label": out.label, "label_basis": getattr(out, "label_basis", None),
+                    "needs_semantic_review": getattr(out, "needs_semantic_review", False),
+                }
+                for r, out in zip(recs, outs)
+            ]
+            if store is not None:
+                store.write(batch, "judgments", keys, saved)
+        return [j["label"] for j in saved]
 
     def generate_batch(batch_index: int, n: int) -> list[dict[str, Any]]:
-        batch_seed = stable_seed(seed_base, f"{condition['condition_id']}:{arm}", batch_index)
-        existing = store.load_batch(batch_index) if store is not None else []
-        existing_by_key = {
-            (int(r.get("seed", -1)), int(r.get("sample_index", -1))): r
-            for r in existing
-            if r.get("condition_id") == condition["condition_id"] and r.get("arm") == arm
-        }
-        expected_keys = [
-            (derive_sample_seed(batch_seed, j), batch_index * n + j) for j in range(n)
-        ]
-        if existing_by_key and all(k in existing_by_key for k in expected_keys):
-            return [existing_by_key[k] for k in expected_keys]
-        outs = subject.generate(
-            [rendered], do_sample=True, seed=batch_seed, num_return_sequences=n
-        )
+        batch_seed, keys = batch_keys(seed_base, condition["condition_id"], arm, batch_index, n, stride)
+        existing = store.read(batch_index, "generation", keys, repair=True) if store is not None else None
+        if existing is not None:
+            return existing
+        outs = subject.generate([rendered], do_sample=batch_index != -1, seed=batch_seed, num_return_sequences=n)
         if len(outs) != n:
             raise RuntimeError(f"model returned {len(outs)} samples for requested {n}")
-        recs = []
-        new_recs = []
-        for j, o in enumerate(outs):
-            sample_index = batch_index * n + j
-            sample_seed = derive_sample_seed(batch_seed, j)
-            key = (sample_seed, sample_index)
-            if key in existing_by_key:
-                recs.append(existing_by_key[key])
-                continue
-            rec = {
-                "condition_id": condition["condition_id"],
-                "operation_id": condition["operation_id"],
-                "edit_type": condition["edit_type"],
-                "kind": condition["kind"],
-                "arm": arm,
-                "batch_index": int(batch_index),
-                "condition_prompt": condition["prompt"],
-                "rendered_prompt": rendered,
-                "sample_index": sample_index,
-                "is_greedy": False,
-                **extra,
-                **o,
-                "seed": int(sample_seed),
-                "batch_seed": int(batch_seed),
-                "sample_offset": int(j),
+        recs = [
+            {
+                **extra, **o,
+                "condition_id": condition["condition_id"], "operation_id": condition["operation_id"],
+                "edit_type": condition["edit_type"], "kind": condition["kind"], "arm": arm,
+                "batch_index": batch_index, "condition_prompt": condition["prompt"],
+                "rendered_prompt": rendered, "sample_index": sample_index, "is_greedy": batch_index == -1,
+                "seed": sample_seed, "batch_seed": batch_seed, "sample_offset": j,
             }
-            recs.append(rec)
-            new_recs.append(rec)
-        if store is not None and new_recs:
-            store.append_batch(batch_index, new_recs)
+            for j, (o, (sample_seed, sample_index)) in enumerate(zip(outs, keys))
+        ]
+        if store is not None:
+            store.write(batch_index, "generation", keys, recs)
         return recs
 
     hook_ctx = (
@@ -462,27 +489,7 @@ def run_condition_with_model(
     greedy_label = None
     with hook_ctx:
         if include_greedy:
-            greedy_batch_seed = stable_seed(seed_base, f"{condition['condition_id']}:{arm}:greedy", 0)
-            go = subject.generate(
-                [rendered], do_sample=False, seed=greedy_batch_seed, num_return_sequences=1
-            )[0]
-            greedy_record = {
-                "condition_id": condition["condition_id"],
-                "operation_id": condition["operation_id"],
-                "edit_type": condition["edit_type"],
-                "kind": condition["kind"],
-                "arm": arm,
-                "batch_index": -1,
-                "condition_prompt": condition["prompt"],
-                "rendered_prompt": rendered,
-                "sample_index": -1,
-                "is_greedy": True,
-                **extra,
-                **go,
-                "seed": int(derive_sample_seed(greedy_batch_seed, 0)),
-                "batch_seed": int(greedy_batch_seed),
-                "sample_offset": 0,
-            }
+            greedy_record = generate_batch(-1, 1)[0]
             greedy_label = classify([greedy_record])[0]
         result = run_sequential_sampling(
             condition["condition_id"],
@@ -490,11 +497,7 @@ def run_condition_with_model(
             classify,
             cfg,
             cap=cap_override if cap_override is not None else int(cfg["precision"]["max_n"]),
-            batch_size=int(
-                cfg["q1"]["intervention"]["batch_size"]
-                if cap_override is not None
-                else cfg["precision"]["sequential_batch_size"]
-            ),
+            batch_size=stride,
         )
     return {
         "condition_id": condition["condition_id"],

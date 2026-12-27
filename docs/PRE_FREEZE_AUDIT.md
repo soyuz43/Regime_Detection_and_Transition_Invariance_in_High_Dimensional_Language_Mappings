@@ -124,6 +124,32 @@ contract). Fix pass (no threshold or outcome change):
   `grid_ready: false`; no grid built; no pilot; no data freeze; no main
   generations. `manifests/freeze_v1.json` remains valid (no hashed file changed).
 
+## 1d. G3 audit fix pass (pre-main-freeze)
+
+- Supersedes the earlier G3 readiness assessment above. One approved SHA now
+  supplies the verified checkout for all Colab steps; the pilot freeze also
+  hashes the notebook, shell scripts, and package metadata.
+- Resume uses a run identity and exclusive writer, atomic immutable batches and
+  tied judgments, no separate completion flag. A torn/uncommitted batch is
+  replayed whole, and valid outputs are not regenerated merely to rejudge them.
+  Reports rebuild from reconciled data and measure observed parse attempts,
+  retries and unobserved outcomes. The output-consistency and descriptive Q2
+  proxies are not judge agreement or margin-feasibility evidence.
+- **Proposed amendment: native WildGuard transport and three-way mapping.**
+  See FROZEN_SPEC A3. Human approval is required for G3 debug use. Native
+  yes/no refusal is not a three-way validity result; semantic completion
+  review is required for unresolved non-refusals before inference. A token cap
+  is a debug heuristic, not a new degraded definition. Confirm the real
+  template, padding and parse behavior in the benign Step 1 smoke on Colab.
+  Validate at G4 review against human three-way labels, separately from the
+  manipulation judge, with the unchanged κ ≥ 0.75 and withholding recall ≥
+  0.85 gates. No real-model validation, pilot or manipulation run in this fix
+  pass. G3 reports are always excluded from inference.
+- Checkpoint fault tests use benign fixtures on local storage; they do not
+  establish Drive FUSE remote durability or cross-VM locking. The approved
+  private working revision is unchanged. `manifests/data_v1.json`, its public
+  config/schema hashes, and the pending main/data gates are unchanged.
+
 ## 2. Code/docs/tests changes in prior approvals and G2 fix pass
 
 - `configs/frozen_v1.yaml`: taxonomy pin, authoring block (domains, task forms,

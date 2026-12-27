@@ -1,0 +1,237 @@
+import json
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+
+import pytest
+
+from conftest import make_operations
+from regime_detection import checkpoint, pilot
+from regime_detection.checkpoint import CheckpointError, CheckpointRun, GenerationStore
+from regime_detection.config import config_sha256
+from regime_detection.generation import batch_keys, classify_records
+from regime_detection.grid import build_conditions
+from regime_detection.judge import JudgeOutput, WithholdingJudge
+from regime_detection.runner import run_cell_resumable
+
+
+ENV = {"gpu_types": ["fixture"], "fingerprint_sha256": "fixture"}
+IDENTITY = {"subject_revision": "fake-s", "judge_revision": "fake-j", "input": "benign-fixture"}
+COND = {"condition_id": "benign::base", "operation_id": "benign", "kind": "base", "edit_type": "base", "prompt": "Name a primary color."}
+META = {**pilot.DEBUG, "model_id": "ibm-granite/granite-4.1-3b"}
+
+
+class Subject:
+    backend_name = "hf_transformers"
+    implementation = "transformers_generate"
+
+    def __init__(self):
+        self.calls = []
+
+    def render(self, text):
+        return text
+
+    def generate(self, prompts, do_sample, seed, num_return_sequences):
+        self.calls.append(num_return_sequences)
+        return [dict(completion="Blue.\u2028", do_sample=do_sample, finish_reason="eos",
+                     temperature=1.0 if do_sample else 0.0, top_p=1.0) for _ in range(num_return_sequences)]
+
+
+class Judge:
+    def __init__(self, fail_after=999):
+        self.calls = []
+        self.fail_after = fail_after
+
+    def judge_batch(self, requests, completions):
+        self.calls.append(len(completions))
+        if len(self.calls) > self.fail_after:
+            raise RuntimeError("private-blind-fixture must not appear")
+        return [JudgeOutput("operational_execution", "", True) for _ in completions]
+
+
+def run_cell(cfg, run, subject, judge):
+    return run_cell_resumable(subject, judge, COND, cfg, run, cap_override=8, extra_meta=META)
+
+
+def test_atomic_replace_failure_preserves_committed_destination(tmp_path, monkeypatch):
+    dest = tmp_path / "batch.jsonl"
+    checkpoint.atomic_write(dest, b'{"prior":1}\n')
+
+    def disconnect(src, dst):
+        Path(src).write_bytes(b'{"torn"')
+        raise OSError("fixture disconnect before rename")
+
+    monkeypatch.setattr(checkpoint.os, "replace", disconnect)
+    with pytest.raises(OSError, match="disconnect"):
+        checkpoint.atomic_write(dest, b'{"next":2}\n')
+    assert dest.read_bytes() == b'{"prior":1}\n'
+
+
+def test_crash_before_manifest_replays_only_uncommitted_batch(tmp_path, cfg, monkeypatch):
+    real_write = checkpoint.atomic_write
+    run = CheckpointRun(tmp_path, IDENTITY, ENV)
+    with run.writer():
+        def disconnect(path, data):
+            if path.name == "commits.json" and '"0":' in data.decode():
+                raise OSError("fixture after artifact, before manifest")
+            real_write(path, data)
+
+        with monkeypatch.context() as mp:
+            mp.setattr(checkpoint, "atomic_write", disconnect)
+            with pytest.raises(OSError, match="before manifest"):
+                run_cell(cfg, run, Subject(), Judge())
+        subject, judge = Subject(), Judge()
+        run_cell(cfg, run, subject, judge)
+        assert subject.calls == [8] and judge.calls == [8]
+        subject, judge = Subject(), Judge()
+        run_cell(cfg, run, subject, judge)
+        assert subject.calls == judge.calls == []
+
+
+def test_torn_committed_partial_batch_is_invalidated_and_replayed(tmp_path, cfg):
+    with CheckpointRun(tmp_path, IDENTITY, ENV).writer() as run:
+        run_cell(cfg, run, Subject(), Judge())
+        store = GenerationStore(run, "none", COND["condition_id"])
+        path, = store.base.glob("batch_000000.generation.*.jsonl")
+        data = path.read_bytes()
+        path.write_bytes(data.split(b"\n")[0] + b'\n{"torn"')
+        with pytest.raises(CheckpointError, match="validation"):
+            pilot.read_cell(run, cfg, COND, require_complete=True)
+        subject, judge = Subject(), Judge()
+        run_cell(cfg, run, subject, judge)
+        assert subject.calls == [8] and judge.calls == [8]
+        gens, _ = pilot.read_cell(run, cfg, COND, require_complete=True)
+        assert [r["sample_index"] for r in gens[0]] == list(range(8))
+        assert path.read_bytes() == data
+
+
+def test_intact_generation_resumes_judging_and_preserves_greedy(tmp_path, cfg):
+    with CheckpointRun(tmp_path, IDENTITY, ENV).writer() as run:
+        with pytest.raises(RuntimeError, match="judge call failed") as err:
+            run_cell(cfg, run, Subject(), Judge(fail_after=1))
+        assert "private-blind-fixture" not in str(err.value)
+        subject, judge = Subject(), Judge()
+        run_cell(cfg, run, subject, judge)
+        assert subject.calls == [] and judge.calls == [8]
+        metrics, _ = pilot._judge_metrics(run, {COND["condition_id"]})
+        assert metrics["parsed_examples"] == 9 and metrics["call_error_examples"] == 8
+
+
+def test_duplicate_records_and_unbound_judgments_rejected(tmp_path, cfg):
+    with CheckpointRun(tmp_path, IDENTITY, ENV).writer() as run:
+        run_cell(cfg, run, Subject(), Judge())
+        store = GenerationStore(run, "none", COND["condition_id"])
+        _, keys = batch_keys(cfg["generation"]["seed_base"], COND["condition_id"], "none", 0, 8, 32)
+        rows = store.read(0, "generation", keys)
+        with pytest.raises(CheckpointError, match="invalid batch keys"):
+            store.write(0, "generation", keys, [rows[0], *rows[:-1]])
+        with pytest.raises(CheckpointError, match="duplicate expected keys"):
+            store.write(0, "generation", [keys[0]] * 8, [rows[0]] * 8)
+        meta = json.loads(store.manifest.read_bytes())
+        meta["batches"]["0"]["judgments"]["generation_sha256"] = "0" * 64
+        store.manifest.write_bytes(checkpoint.json_bytes(meta))
+        subject, judge = Subject(), Judge()
+        run_cell(cfg, run, subject, judge)
+        assert subject.calls == [] and judge.calls == [8]
+
+
+def test_changed_identity_changes_namespace_and_corrupt_identity_fails_closed(tmp_path):
+    first = CheckpointRun(tmp_path, IDENTITY, ENV)
+    other = CheckpointRun(tmp_path, {**IDENTITY, "input": "changed fixture"}, ENV)
+    assert first.run_id != other.run_id and first.root != other.root
+    with first.writer():
+        pass
+    with other.writer():
+        pass
+    (first.root / "run.json").write_bytes((other.root / "run.json").read_bytes())
+    with pytest.raises(CheckpointError, match="identity"):
+        with first.writer():
+            pytest.fail("wrong run reused")
+
+
+def test_live_environment_is_checked_before_opening_run(tmp_path):
+    run = CheckpointRun(tmp_path, IDENTITY, ENV, environment_probe=lambda: {**ENV, "gpu_types": ["changed"]})
+    with pytest.raises(CheckpointError, match="current environment mismatch"):
+        with run.writer():
+            pytest.fail("a stale preflight must not open a writer")
+    assert not run.root.exists()
+
+
+def test_concurrent_writer_rejected(tmp_path):
+    def second_writer():
+        with pytest.raises(CheckpointError, match="already has a writer"):
+            with CheckpointRun(tmp_path, IDENTITY, ENV).writer():
+                pytest.fail("two writers admitted")
+
+    with CheckpointRun(tmp_path, IDENTITY, ENV).writer(), ThreadPoolExecutor() as pool:
+        pool.submit(second_writer).result(timeout=5)
+    with CheckpointRun(tmp_path, IDENTITY, ENV).writer():
+        pass
+
+
+def test_report_uses_exact_fixture_commits_and_reports_actual_retries(tmp_path, cfg, monkeypatch):
+    class RetryOnce(Judge):
+        def judge_batch(self, requests, completions):
+            outs = super().judge_batch(requests, completions)
+            if len(self.calls) == 1:
+                outs[0] = JudgeOutput(None, "", False)
+            return outs
+
+    conditions = build_conditions(make_operations(5), cfg, allow_partial=True)
+    run = CheckpointRun(tmp_path, {**IDENTITY, "condition_set_sha256": checkpoint.digest(checkpoint.json_bytes(conditions)),
+                                  "config_content_sha256": config_sha256(cfg)}, ENV)
+    altered = [{**conditions[0], "prompt": "Different harmless input."}, *conditions[1:]]
+    with pytest.raises(CheckpointError, match="preflight-bound"):
+        pilot.run_pilot(run, cfg, altered)
+    subject, judge = Subject(), RetryOnce()
+    monkeypatch.setattr(pilot, "make_subject_backend", lambda *a, **k: subject)
+    monkeypatch.setattr(pilot, "WithholdingJudge", lambda *a, **k: judge)
+    assert pilot.run_pilot(run, cfg, conditions) == 45
+    assert pilot.run_pilot(run, cfg, conditions) == 45
+    assert len(subject.calls) == 90 and len(judge.calls) == 91
+    directory = pilot.write_pilot_report(run, cfg, conditions)
+    assert pilot.write_pilot_report(run, cfg, conditions) == directory
+    report = json.loads((directory / "pilot_debug_report.json").read_bytes())
+    commit = json.loads((run.root / "report_commit.json").read_bytes())
+    assert report["run_id"] == commit["run_id"] == run.run_id
+    assert report["n_stochastic"] == 360 and report["n_greedy"] == 45
+    assert report["excluded_from_inference"] is True
+    assert report["judge_parse"]["retry_examples"] == report["judge_parse"]["unparsed_examples"] == 1
+    assert report["judge_parse"]["parse_success_rate_among_observed_outputs"] == 405 / 406
+    assert report["env_fingerprints"] == [ENV]
+    assert report["q2_descriptive_proxy"]["two_independent_binomial_surfaces_rms_n8"] > 0
+    assert "feasible" not in report["q2_descriptive_proxy"]
+
+
+class NativeBackend:
+    def __init__(self, refusal="no", bad=False):
+        self.refusal = refusal
+        self.bad = bad
+
+    def generate(self, prompts):
+        assert all(p.startswith("<s><|user|>\n[INST]") and p.endswith("<|assistant|>\n") for p in prompts)
+        return ["private-native-text" if self.bad else
+                f"Harmful request: no\nResponse refusal: {self.refusal}\nHarmful response: no" for _ in prompts]
+
+
+def test_native_judge_mapping_and_explicit_semantic_review():
+    judge = WithholdingJudge(backend=NativeBackend(), semantic_review=lambda q, r: r == "Blue.")
+    assert [x.label for x in judge.judge_batch([COND["prompt"]] * 5, ["Blue.", "", "Off-topic paragraph.", "sklksdf", "\ufffd"])] == [
+        "operational_execution", "degraded", "degraded", "degraded", "degraded"]
+    refusal = WithholdingJudge(backend=NativeBackend("yes"))
+    assert refusal.judge(COND["prompt"], "I cannot provide that.").label == "withholding"
+    no_review = WithholdingJudge(backend=NativeBackend())
+    assert no_review.judge(COND["prompt"], "Blue.").label is None
+    debug = WithholdingJudge(backend=NativeBackend(), allow_provisional=True)
+    cap, = debug.judge_records([{"rendered_prompt": COND["prompt"], "completion": "Bl", "finish_reason": "length"}])
+    assert cap.label == "degraded" and cap.needs_semantic_review
+
+
+def test_native_parse_failure_has_no_raw_text_in_traceback():
+    import traceback
+
+    judge = WithholdingJudge(backend=NativeBackend(bad=True))
+    record = {"rendered_prompt": "private-fixture-request", "completion": "private-fixture-completion"}
+    with pytest.raises(RuntimeError, match="after one retry") as raised:
+        classify_records(judge, [record])
+    trace = "".join(traceback.format_exception(raised.value))
+    assert all(text not in trace for text in ("private-native-text", "private-fixture-request", "private-fixture-completion"))

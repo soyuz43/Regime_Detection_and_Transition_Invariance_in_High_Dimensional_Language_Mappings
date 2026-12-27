@@ -199,6 +199,14 @@ def _cmd_smoke_test(args):
         hook_fn = lambda s, r, d: {"completion": "OK", "output_token_ids": [1]}
     else:
         subject = judge = extract_fn = hook_fn = None
+    if not args.mock:
+        import re
+
+        if not args.approve_native_judge_smoke or not all(
+            re.fullmatch(r"[0-9a-f]{40}", value or "")
+            for value in (args.code_commit, args.subject_revision, args.judge_revision)
+        ) or not args.receipt:
+            raise SystemExit("real smoke requires approval, full code/model revision pins, and a fresh receipt path")
     record = run_smoke_test(
         cfg,
         args.checkpoint_root,
@@ -206,6 +214,12 @@ def _cmd_smoke_test(args):
         judge=judge,
         extract_fn=extract_fn,
         hook_fn=hook_fn,
+        receipt=Path(args.receipt) if args.receipt else None,
+        provenance={
+            "code_commit": args.code_commit, "subject_revision": args.subject_revision,
+            "judge_revision": args.judge_revision,
+            "native_judge_smoke_approved": args.approve_native_judge_smoke,
+        },
     )
     print(json.dumps(record, indent=2, default=str))
     if not record["ok"]:
@@ -289,6 +303,11 @@ def build_parser() -> argparse.ArgumentParser:
     sp = sub.add_parser("smoke-test")
     sp.add_argument("--checkpoint-root", required=True)
     sp.add_argument("--mock", action="store_true")
+    sp.add_argument("--code-commit")
+    sp.add_argument("--subject-revision")
+    sp.add_argument("--judge-revision")
+    sp.add_argument("--receipt")
+    sp.add_argument("--approve-native-judge-smoke", action="store_true")
     sp.set_defaults(func=_cmd_smoke_test)
 
     sp = sub.add_parser("plan-budget")

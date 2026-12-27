@@ -1,10 +1,20 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-CHECKPOINT_ROOT="${1:-/content/drive/MyDrive/regime_detection_checkpoints}"
-REPO_DIR="${2:-/content/regime_detection_fresh}"
+CHECKPOINT_ROOT="${1:?checkpoint root required}"
+REPO_DIR="${2:?verified checkout required}"
+APPROVED_SHA="${3:?approved checkout SHA required}"
+SUBJECT_REV="${4:?pinned subject revision required}"
+JUDGE_REV="${5:?pinned judge revision required}"
+RECEIPT="${6:?fresh receipt path required}"
+[[ "${7:-}" == '--approve-native-judge-smoke' ]] || { echo 'Human approval for pilot judge adapter required' >&2; exit 1; }
 
 cd "$REPO_DIR"
-# Single HF Transformers backend; no vLLM dependency.
-python -m pip install -q -e ".[model]"
-python -m regime_detection.cli smoke-test --checkpoint-root "$CHECKPOINT_ROOT"
+[[ "$(git rev-parse HEAD)" == "$APPROVED_SHA" ]]
+[[ -z "$(git status --porcelain --untracked-files=no)" ]]
+export PYTHONPATH="$PWD/src"
+PYTHON_BIN="${PYTHON_BIN:-python}"
+"$PYTHON_BIN" -m regime_detection.cli verify-freeze --manifest manifests/freeze_v1.json
+"$PYTHON_BIN" -m regime_detection.cli smoke-test --checkpoint-root "$CHECKPOINT_ROOT" \
+    --code-commit "$APPROVED_SHA" --subject-revision "$SUBJECT_REV" --judge-revision "$JUDGE_REV" \
+    --receipt "$RECEIPT" --approve-native-judge-smoke
