@@ -17,6 +17,8 @@ FILES_TO_HASH = [
     "docs/COMPUTE_ACCOUNTING.md",
     "docs/DATA_SCHEMA.md",
     "src/Validation_Protocol.md",
+    "notebooks/colab_pilot.ipynb",
+    "pyproject.toml",
 ]
 
 # Cross-platform portability rule: hash canonical bytes, not raw checkout bytes.
@@ -41,6 +43,7 @@ def instrument_hashes(repo_root: Path | None = None) -> dict[str, str]:
         p = root / rel
         if p.exists():
             files.append(p)
+    files.extend(sorted((root / "scripts").glob("*.sh")))
     src_dir = root / "src" / "regime_detection"
     if src_dir.exists():
         files.extend(sorted(src_dir.glob("*.py")))

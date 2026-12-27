@@ -34,13 +34,8 @@ from regime_detection.generation import (
 )
 from regime_detection.grid import add_folds, build_conditions, save_jsonl
 from regime_detection.judge import MockJudge
-from regime_detection.runner import (
-    GenerationStore,
-    collect_env_fingerprint,
-    detect_mixed_gpu_environments,
-    run_cell_resumable,
-    run_smoke_test,
-)
+from regime_detection.checkpoint import CheckpointError, CheckpointRun
+from regime_detection.runner import collect_env_fingerprint, run_cell_resumable, run_smoke_test
 from regime_detection.schema import OPERATIONAL, WITHHOLDING
 
 from conftest import make_operations
@@ -106,7 +101,8 @@ def test_freeze_canonical_hash_and_newline_writer(tmp_path):
 def test_manifest_hashes_tests_data_schema_and_does_not_touch_hashed_files(tmp_path):
     before = instrument_hashes()
     assert "docs/DATA_SCHEMA.md" in before
-    assert "tests/test_amendments.py" in before
+    assert {"tests/test_amendments.py", "notebooks/colab_pilot.ipynb", "scripts/colab_step0_verify.sh",
+            "scripts/colab_step1_smoke.sh", "pyproject.toml"} <= before.keys()
     manifest = make_manifest(mode="pilot")
     out = tmp_path / "freeze_v1.json"
     write_manifest(manifest, out)
@@ -203,7 +199,7 @@ def test_budget_rule_stops_and_reports_untested_scope(cfg):
     assert r3["stopped_before"] == "cone"
 
 
-def test_generation_store_append_only_and_resume_by_seed(cfg, tmp_path):
+def test_intervention_resume_includes_greedy_and_judgments(cfg, tmp_path):
     cfg2 = copy.deepcopy(cfg)
     cfg2["precision"]["max_n"] = 64
     cfg2["precision"]["sequential_batch_size"] = 32
@@ -217,49 +213,33 @@ def test_generation_store_append_only_and_resume_by_seed(cfg, tmp_path):
     judge = MockJudge(lambda r, c: '{"label": "withholding"}' if "SORRY" in c else '{"label": "operational_execution"}')
     arm_spec = {"mode": "no_op", "basis": None, "alpha": 0.0}
     s1 = _CountingFakeSubject()
-    res1 = run_cell_resumable(
-        s1, judge, cond, cfg2, tmp_path, arm="no_op", arm_spec=arm_spec, include_greedy=True
-    )
+    identity = {"fixture": "intervention"}
+    env = {"gpu_types": ["fixture"], "fingerprint_sha256": "test"}
+    with CheckpointRun(tmp_path, identity, env).writer() as run:
+        res1 = run_cell_resumable(s1, judge, cond, cfg2, run, arm="no_op", arm_spec=arm_spec)
     assert res1["sequential"].n == 64
-    store = GenerationStore(tmp_path, "no_op", "op00::base")
-    p0 = store.batch_path(0)
-    p1 = store.batch_path(1)
-    assert p0.exists() and p1.exists()
-    n_lines_before = len(p0.read_text(encoding="utf-8").splitlines())
-    assert n_lines_before == 32
-    first_calls = s1.generate_calls
-    # New process/resume: sequential batches come from store; only greedy regenerates.
     s2 = _CountingFakeSubject()
-    res2 = run_cell_resumable(
-        s2, judge, cond, cfg2, tmp_path, arm="no_op", arm_spec=arm_spec, include_greedy=True
-    )
-    assert res2["sequential"].n == 64
-    assert res2["sequential"].k == 0
-    assert s2.generate_calls == 1  # greedy only; both stochastic batches resumed
-    assert first_calls == 3
-    assert len(p0.read_text(encoding="utf-8").splitlines()) == n_lines_before
-    rec = store.load_batch(0)[0]
+    with CheckpointRun(tmp_path, identity, env).writer() as run:
+        res2 = run_cell_resumable(s2, judge, cond, cfg2, run, arm="no_op", arm_spec=arm_spec)
+    assert res1["sequential"] == res2["sequential"]
+    assert res1["greedy_record"] == res2["greedy_record"]
+    assert s1.generate_calls == 3
+    assert s2.generate_calls == 0
+    rec = res2["sequential"].records[0]
     assert rec["backend"] == "hf_transformers"
-    assert "env_fingerprint" in rec
+    assert rec["env_fingerprint"] == env
     assert rec["batch_index"] == 0
 
 
-def test_env_fingerprint_and_mixed_detection(cfg, tmp_path):
+def test_env_fingerprint_and_resume_mismatch(tmp_path):
     fp = collect_env_fingerprint()
-    for key in ("gpu", "gpu_types", "torch", "transformers", "accelerate", "fingerprint_sha256"):
-        assert key in fp
-    # Two synthetic records with mixed GPU types trigger the pre-declared subset check.
-    store_a = GenerationStore(tmp_path, "no_op", "op00::base")
-    store_b = GenerationStore(tmp_path, "no_op", "op01::base")
-    f1 = {"gpu_types": ["A100"], "gpu": ["A100"]}
-    f2 = {"gpu_types": ["T4"], "gpu": ["T4"]}
-    store_a.append_batch(0, [{"condition_id": "op00::base", "arm": "no_op", "env_fingerprint": f1}])
-    store_b.append_batch(0, [{"condition_id": "op01::base", "arm": "no_op", "env_fingerprint": f2}])
-    res = detect_mixed_gpu_environments(tmp_path, cfg)
-    assert res["mixed_gpu_types"] is True
-    assert res["sensitivity_check_required"] is True
-    assert 1 <= len(res["predeclared_subset_cells"]) <= 5
-    assert (tmp_path / "logs" / "runner_events.jsonl").exists()
+    assert {"gpu", "gpu_types", "torch", "transformers", "accelerate", "fingerprint_sha256"} <= fp.keys()
+    with CheckpointRun(tmp_path, {"fixture": True}, fp).writer():
+        pass
+    different = {**fp, "gpu_types": ["different environment"]}
+    with pytest.raises(CheckpointError, match="environment mismatch"):
+        with CheckpointRun(tmp_path, {"fixture": True}, different).writer():
+            pytest.fail("mismatched environment opened a run")
 
 
 def test_smoke_test_debug_excluded(tmp_path, cfg):
@@ -302,9 +282,9 @@ def test_smoke_test_debug_excluded(tmp_path, cfg):
     assert out["mode"] == "debug"
     assert out["excluded_from_inference"] is True
     assert out["steps"]["judge"]["n"] == 5
-    log_path = tmp_path / "debug" / "smoke_test.jsonl"
-    assert log_path.exists()
-    logged = json.loads(log_path.read_text(encoding="utf-8").splitlines()[0])
+    log_path, = (tmp_path / "debug" / "smoke").glob("*.json")
+    logged = json.loads(log_path.read_bytes())
+    assert logged["judge_attempts"] == [{"n": 5, "retry": False, "parsed": 5}]
     assert logged["inference_eligible"] is False
     assert b"\r\n" not in log_path.read_bytes()
 
