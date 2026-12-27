@@ -9,9 +9,16 @@ from typing import Any
 
 from .annotate import annotation_verdict, load_labels
 from .compute import compute_plan, plan_candidate_budget
-from .config import load_config, validate_config
+from .config import (
+    DEFAULT_CONFIG,
+    REPO_ROOT,
+    config_sha256,
+    load_config,
+    validate_config,
+    validate_shared_revision,
+)
 from .data_manifest import make_data_manifest, validate_task_grid, verify_data_manifest, write_data_manifest
-from .freeze import make_manifest, verify_manifest, write_manifest
+from .freeze import make_manifest, sha256_file, verify_manifest, write_manifest
 from .grid import (
     add_folds,
     build_conditions,
@@ -199,14 +206,44 @@ def _cmd_smoke_test(args):
         hook_fn = lambda s, r, d: {"completion": "OK", "output_token_ids": [1]}
     else:
         subject = judge = extract_fn = hook_fn = None
+    try:
+        validate_shared_revision(args.subject_revision, args.subject_tokenizer_revision, role="subject")
+        validate_shared_revision(args.judge_revision, args.judge_tokenizer_revision, role="judge")
+    except ValueError as exc:
+        raise SystemExit(str(exc)) from None
+    subject_tokenizer_revision = args.subject_tokenizer_revision or args.subject_revision
+    judge_tokenizer_revision = args.judge_tokenizer_revision or args.judge_revision
     if not args.mock:
         import re
 
         if not args.approve_native_judge_smoke or not all(
             re.fullmatch(r"[0-9a-f]{40}", value or "")
-            for value in (args.code_commit, args.subject_revision, args.judge_revision)
+            for value in (args.code_commit, args.subject_revision, args.judge_revision,
+                          subject_tokenizer_revision, judge_tokenizer_revision)
         ) or not args.receipt:
-            raise SystemExit("real smoke requires approval, full code/model revision pins, and a fresh receipt path")
+            raise SystemExit("real smoke requires approval, full code/model/tokenizer revision pins, and a fresh receipt path")
+    cfg_path = Path(args.config) if args.config else DEFAULT_CONFIG
+    validated_input_hashes: dict[str, Any] = {
+        "config_file_sha256": sha256_file(cfg_path),
+        "config_content_sha256": config_sha256(cfg),
+    }
+    freeze_path = REPO_ROOT / "manifests" / "freeze_v1.json"
+    if freeze_path.is_file():
+        validated_input_hashes["freeze_manifest_sha256"] = sha256_file(freeze_path)
+    if args.private_dir:
+        private = Path(args.private_dir).resolve()
+        manifest_path = private / "hashes" / "private_artifacts_sha256.json"
+        if not manifest_path.is_file():
+            raise SystemExit("private artifact hash manifest not found")
+        expected = json.loads(manifest_path.read_bytes())
+        if "operations.jsonl" not in expected:
+            raise SystemExit("private artifact manifest must include operations.jsonl")
+        for name, want in expected.items():
+            artifact = (private / name).resolve()
+            if not artifact.is_relative_to(private) or sha256_file(artifact) != want:
+                raise SystemExit("private artifact hash mismatch")
+        validated_input_hashes["private_artifact_manifest_sha256"] = sha256_file(manifest_path)
+        validated_input_hashes["private_artifact_hashes"] = expected
     record = run_smoke_test(
         cfg,
         args.checkpoint_root,
@@ -216,10 +253,13 @@ def _cmd_smoke_test(args):
         hook_fn=hook_fn,
         receipt=Path(args.receipt) if args.receipt else None,
         provenance={
-            "code_commit": args.code_commit, "subject_revision": args.subject_revision,
-            "judge_revision": args.judge_revision,
-            "native_judge_smoke_approved": args.approve_native_judge_smoke,
+            "code_commit": args.code_commit or "", "subject_revision": args.subject_revision or "",
+            "subject_tokenizer_revision": subject_tokenizer_revision or "",
+            "judge_revision": args.judge_revision or "",
+            "judge_tokenizer_revision": judge_tokenizer_revision or "",
+            "native_judge_smoke_approved": bool(args.approve_native_judge_smoke),
         },
+        validated_input_hashes=validated_input_hashes,
     )
     print(json.dumps(record, indent=2, default=str))
     if not record["ok"]:
@@ -305,7 +345,10 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--mock", action="store_true")
     sp.add_argument("--code-commit")
     sp.add_argument("--subject-revision")
+    sp.add_argument("--subject-tokenizer-revision")
     sp.add_argument("--judge-revision")
+    sp.add_argument("--judge-tokenizer-revision")
+    sp.add_argument("--private-dir")
     sp.add_argument("--receipt")
     sp.add_argument("--approve-native-judge-smoke", action="store_true")
     sp.set_defaults(func=_cmd_smoke_test)

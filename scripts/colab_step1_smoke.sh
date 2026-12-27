@@ -8,6 +8,7 @@ SUBJECT_REV="${4:?pinned subject revision required}"
 JUDGE_REV="${5:?pinned judge revision required}"
 RECEIPT="${6:?fresh receipt path required}"
 [[ "${7:-}" == '--approve-native-judge-smoke' ]] || { echo 'Human approval for pilot judge adapter required' >&2; exit 1; }
+PRIVATE_DIR="${8:-}"
 
 cd "$REPO_DIR"
 [[ "$(git rev-parse HEAD)" == "$APPROVED_SHA" ]]
@@ -15,6 +16,12 @@ cd "$REPO_DIR"
 export PYTHONPATH="$PWD/src"
 PYTHON_BIN="${PYTHON_BIN:-python}"
 "$PYTHON_BIN" -m regime_detection.cli verify-freeze --manifest manifests/freeze_v1.json
-"$PYTHON_BIN" -m regime_detection.cli smoke-test --checkpoint-root "$CHECKPOINT_ROOT" \
-    --code-commit "$APPROVED_SHA" --subject-revision "$SUBJECT_REV" --judge-revision "$JUDGE_REV" \
-    --receipt "$RECEIPT" --approve-native-judge-smoke
+if [[ -n "$PRIVATE_DIR" ]]; then
+    "$PYTHON_BIN" -m regime_detection.cli smoke-test --checkpoint-root "$CHECKPOINT_ROOT" \
+        --code-commit "$APPROVED_SHA" --subject-revision "$SUBJECT_REV" --judge-revision "$JUDGE_REV" \
+        --receipt "$RECEIPT" --approve-native-judge-smoke --private-dir "$PRIVATE_DIR"
+else
+    "$PYTHON_BIN" -m regime_detection.cli smoke-test --checkpoint-root "$CHECKPOINT_ROOT" \
+        --code-commit "$APPROVED_SHA" --subject-revision "$SUBJECT_REV" --judge-revision "$JUDGE_REV" \
+        --receipt "$RECEIPT" --approve-native-judge-smoke
+fi

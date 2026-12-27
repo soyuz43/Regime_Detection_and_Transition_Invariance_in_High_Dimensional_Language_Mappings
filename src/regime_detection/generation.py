@@ -11,6 +11,7 @@ from typing import Any, Callable, Sequence
 
 import numpy as np
 
+from .config import validate_shared_revision
 from .schema import label_to_r
 from .stats import is_estimable, sequential_stop, wilson_interval, wilson_width
 
@@ -64,9 +65,17 @@ class SubjectModel:
 
     backend_name = "hf_transformers"
 
-    def __init__(self, cfg: dict[str, Any], role: str = "behavioral", revision: str | None = None) -> None:
+    def __init__(
+        self,
+        cfg: dict[str, Any],
+        role: str = "behavioral",
+        revision: str | None = None,
+        tokenizer_revision: str | None = None,
+    ) -> None:
+        validate_shared_revision(revision, tokenizer_revision, role="subject")
         self.cfg = cfg
         self.revision = revision
+        self.tokenizer_revision = revision
         self.role = role
         self.model_name = cfg["subject_model"]["name"]
         self.implementation = (
@@ -88,7 +97,7 @@ class SubjectModel:
             "float16": torch.float16,
             "float32": torch.float32,
         }.get(dtype_name, torch.bfloat16)
-        self._tokenizer = AutoTokenizer.from_pretrained(self.model_name, revision=self.revision)
+        self._tokenizer = AutoTokenizer.from_pretrained(self.model_name, revision=self.tokenizer_revision)
         if self._tokenizer.pad_token_id is None:
             self._tokenizer.pad_token = self._tokenizer.eos_token
         self._model = AutoModelForCausalLM.from_pretrained(
@@ -216,15 +225,21 @@ class SubjectModel:
         return [rec for row in results for rec in row if rec is not None]
 
 
-def make_subject_backend(cfg: dict[str, Any], role: str, revision: str | None = None):
+def make_subject_backend(
+    cfg: dict[str, Any],
+    role: str,
+    revision: str | None = None,
+    tokenizer_revision: str | None = None,
+):
     """Construct the single HF Transformers backend for a pipeline role.
 
     ``role`` is ``behavioral`` (Q0: transformers_generate) or ``intervention``
     (Q1c/Q2: transformers_forward_hooks, including the HF-native no-op arm).
+    Model and tokenizer must share the same repo revision.
     """
     backend = cfg["backends"][role]["backend"]
     if backend == "hf_transformers":
-        return SubjectModel(cfg, role=role, revision=revision)
+        return SubjectModel(cfg, role=role, revision=revision, tokenizer_revision=tokenizer_revision)
     raise ValueError(f"unknown backend {backend!r} for role {role!r}; single HF backend required")
 
 

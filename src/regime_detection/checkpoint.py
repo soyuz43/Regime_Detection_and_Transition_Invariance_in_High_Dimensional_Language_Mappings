@@ -80,6 +80,16 @@ def run_id_for(identity: dict[str, Any]) -> str:
     return digest(json_bytes(identity))
 
 
+# GPU-instance fields are recorded per generation/report but are not part of the
+# pilot run identity or resume gate: an A100 <-> L4 Colab reconnect must resume.
+GPU_INSTANCE_ENV_KEYS = frozenset({"gpu", "gpu_types", "gpu_driver", "fingerprint_sha256"})
+
+
+def environment_core(env: dict[str, Any] | None) -> dict[str, Any]:
+    """Software/settings portion of an environment fingerprint (GPU excluded)."""
+    return {k: v for k, v in (env or {}).items() if k not in GPU_INSTANCE_ENV_KEYS}
+
+
 class CheckpointRun:
     """One writer across all cells, judging events and derived reports in a run."""
 
@@ -92,12 +102,18 @@ class CheckpointRun:
         self.root = _long_path(Path(checkpoint_root) / "runs" / self.run_id)
         self._locked = False
         self._environment_probe = environment_probe
+        self._active_env: dict[str, Any] | None = None
+
+    def current_env(self) -> dict[str, Any]:
+        """Environment fingerprint of the currently open writer (or preflight)."""
+        return self._active_env if self._active_env is not None else self.env
 
     @contextmanager
     def writer(self):
         if run_id_for(self.identity) != self.run_id:
             raise CheckpointError("run identity changed after preflight")
-        if self._environment_probe is not None and self._environment_probe() != self.env:
+        live = self._environment_probe() if self._environment_probe is not None else self.env
+        if environment_core(live) != environment_core(self.env):
             raise CheckpointError("current environment mismatch with preflight")
         self.root.mkdir(parents=True, exist_ok=True)
         lock = self.root / ".writer.lock"
@@ -112,14 +128,18 @@ class CheckpointRun:
             expected = {"run_id": self.run_id, "identity": self.identity, "environment": self.env}
             path = self.root / "run.json"
             if path.exists():
-                if path.read_bytes() != json_bytes(expected):
+                existing = json.loads(path.read_bytes())
+                if (existing.get("run_id") != self.run_id or existing.get("identity") != self.identity
+                        or environment_core(existing.get("environment")) != environment_core(live)):
                     raise CheckpointError("run identity or environment mismatch; do not reuse these checkpoints")
             else:
                 if any(p != lock and not p.name.startswith(".pending-") for p in self.root.iterdir()):
                     raise CheckpointError("run identity missing from a nonempty checkpoint namespace")
                 atomic_write(path, json_bytes(expected))
+            self._active_env = live
             yield self
         finally:
+            self._active_env = None
             self._locked = False
             lock.unlink()
 
@@ -161,7 +181,8 @@ class GenerationStore:
                 or type(r["batch_index"]) is not int
                 or r["run_id"] != self.run.run_id or r["arm"] != self.arm
                 or r["condition_id"] != self.condition_id or r["batch_index"] != batch
-                or r["env_fingerprint"] != self.run.env
+                or not isinstance(r.get("env_fingerprint"), dict)
+                or environment_core(r["env_fingerprint"]) != environment_core(self.run.env)
                 for r in rows
             ):
                 raise ValueError

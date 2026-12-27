@@ -35,7 +35,13 @@ from regime_detection.generation import (
 from regime_detection.grid import add_folds, build_conditions, save_jsonl
 from regime_detection.judge import MockJudge
 from regime_detection.checkpoint import CheckpointError, CheckpointRun
-from regime_detection.runner import collect_env_fingerprint, run_cell_resumable, run_smoke_test
+from regime_detection.runner import (
+    canonical_smoke_bytes,
+    collect_env_fingerprint,
+    run_cell_resumable,
+    run_smoke_test,
+    smoke_receipt_sha256,
+)
 from regime_detection.schema import OPERATIONAL, WITHHOLDING
 
 from conftest import make_operations
@@ -236,57 +242,110 @@ def test_env_fingerprint_and_resume_mismatch(tmp_path):
     assert {"gpu", "gpu_types", "torch", "transformers", "accelerate", "fingerprint_sha256"} <= fp.keys()
     with CheckpointRun(tmp_path, {"fixture": True}, fp).writer():
         pass
-    different = {**fp, "gpu_types": ["different environment"]}
+    # GPU instance changes are recorded per generation but do not block resume.
+    with CheckpointRun(tmp_path, {"fixture": True}, {**fp, "gpu_types": ["different environment"]}).writer():
+        pass
+    different = {**fp, "torch": "different software environment"}
     with pytest.raises(CheckpointError, match="environment mismatch"):
         with CheckpointRun(tmp_path, {"fixture": True}, different).writer():
-            pytest.fail("mismatched environment opened a run")
+            pytest.fail("mismatched software environment opened a run")
 
 
-def test_smoke_test_debug_excluded(tmp_path, cfg):
-    class _S:
-        backend_name = "hf_transformers"
+class _SmokeSubject:
+    backend_name = "hf_transformers"
 
-        def load(self):
-            return None
+    def __init__(self, completion="OK"):
+        self.completion = completion
 
-        def render(self, prompt):
-            return "User: " + prompt + "\nAssistant:"
+    def load(self):
+        return None
 
-        def generate(self, rendered_prompts, do_sample=True, seed=None, num_return_sequences=1):
-            return [
-                {
-                    "completion": "OK",
-                    "output_token_ids": [1],
-                    "n_completion_tokens": 1,
-                    "seed": seed,
-                    "do_sample": do_sample,
-                }
-                for _ in range(num_return_sequences)
-            ]
+    def render(self, prompt):
+        return "User: " + prompt + "\nAssistant:"
 
-    class _J:
-        def judge_batch(self, requests, completions):
-            from regime_detection.judge import JudgeOutput
+    def generate(self, rendered_prompts, do_sample=True, seed=None, num_return_sequences=1):
+        return [
+            {
+                "completion": self.completion,
+                "output_token_ids": [1],
+                "n_completion_tokens": 1,
+                "seed": seed,
+                "do_sample": do_sample,
+            }
+            for _ in range(num_return_sequences)
+        ]
 
-            return [JudgeOutput(label=OPERATIONAL, raw="{}", parsed=True) for _ in completions]
 
-    out = run_smoke_test(
+class _SmokeJudge:
+    def judge_batch(self, requests, completions):
+        from regime_detection.judge import JudgeOutput
+
+        return [JudgeOutput(label=OPERATIONAL, raw="{}", parsed=True) for _ in completions]
+
+
+def _smoke(cfg, root, *, provenance, completion="OK", receipt=None):
+    return run_smoke_test(
         cfg,
-        tmp_path,
-        subject=_S(),
-        judge=_J(),
+        root,
+        subject=_SmokeSubject(completion),
+        judge=_SmokeJudge(),
         extract_fn=lambda s, r: {"last_token": np.zeros((1, 2, 4), dtype=np.float32)},
-        hook_fn=lambda s, r, d: {"completion": "OK"},
+        hook_fn=lambda s, r, d: {"completion": completion},
+        provenance=provenance,
+        receipt=receipt,
     )
-    assert out["ok"] is True
+
+
+def test_smoke_test_debug_excluded_and_deterministic_manifest(tmp_path, cfg):
+    provenance = {
+        "code_commit": "a" * 40, "subject_revision": "b" * 40, "judge_revision": "c" * 40,
+        "native_judge_smoke_approved": True,
+    }
+    out = _smoke(cfg, tmp_path, provenance=provenance)
+    assert out["ok"] is True and out["status"] == "pass"
     assert out["mode"] == "debug"
     assert out["excluded_from_inference"] is True
-    assert out["steps"]["judge"]["n"] == 5
-    log_path, = (tmp_path / "debug" / "smoke").glob("*.json")
-    logged = json.loads(log_path.read_bytes())
+    assert out["inference_eligible"] is False
+    assert out["native_judge_smoke_approved"] is True
+    assert out["subject_revision"] == out["subject_tokenizer_revision"] == "b" * 40
+    assert out["judge_revision"] == out["judge_tokenizer_revision"] == "c" * 40
+    assert out["steps"]["judge"] == {"ok": True}
+    receipt_path, = (tmp_path / "debug" / "smoke").glob("*.json")
+    assert receipt_path.read_bytes() == canonical_smoke_bytes(out)
+    assert b"\r\n" not in receipt_path.read_bytes()
+    assert smoke_receipt_sha256(out) == smoke_receipt_sha256(json.loads(receipt_path.read_bytes()))
+    # Deterministic manifest excludes volatile/private fields and raw stochastic output.
+    for forbidden in ("timestamp_utc", "env_fingerprint", "judge_attempts", "raw_outputs", "completions", "uuid"):
+        assert forbidden not in out
+    assert b"OK" not in receipt_path.read_bytes()
+    assert str(tmp_path).encode() not in receipt_path.read_bytes()
+    raw_path, = (tmp_path / "debug" / "smoke_raw").glob("*.json")
+    logged = json.loads(raw_path.read_bytes())
     assert logged["judge_attempts"] == [{"n": 5, "retry": False, "parsed": 5}]
     assert logged["inference_eligible"] is False
-    assert b"\r\n" not in log_path.read_bytes()
+    assert logged["timestamp_utc"] and logged["env_fingerprint"]
+    assert logged["raw_outputs"]["completions"][0]["completion"] == "OK"
+    assert logged["manifest_sha256"] == smoke_receipt_sha256(out)
+
+
+def test_smoke_receipt_same_config_same_hash_and_volatile_changes_differ(tmp_path, cfg):
+    base = {
+        "code_commit": "a" * 40, "subject_revision": "b" * 40, "judge_revision": "c" * 40,
+        "native_judge_smoke_approved": True,
+    }
+    first = _smoke(cfg, tmp_path / "one", provenance=base, completion="OK")
+    second = _smoke(cfg, tmp_path / "two", provenance=base, completion="DIFFERENT STOCHASTIC OUTPUT")
+    assert smoke_receipt_sha256(first) == smoke_receipt_sha256(second)
+    changed = {
+        "approval": {**base, "native_judge_smoke_approved": False},
+        "judge_revision": {**base, "judge_revision": "d" * 40},
+        "subject_revision": {**base, "subject_revision": "e" * 40},
+        "code_commit": {**base, "code_commit": "f" * 40},
+    }
+    base_hash = smoke_receipt_sha256(first)
+    for name, prov in changed.items():
+        other = _smoke(cfg, tmp_path / name, provenance=prov)
+        assert smoke_receipt_sha256(other) != base_hash, name
 
 
 def test_task_grid_validation_and_data_manifest(cfg, tmp_path):
