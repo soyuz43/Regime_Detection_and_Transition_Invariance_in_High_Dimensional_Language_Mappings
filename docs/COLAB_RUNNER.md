@@ -1,4 +1,4 @@
-# Colab runner (Step 0 / Step 1)
+# Colab runner (Step 0 / Step 1 / pilot debug)
 
 Frozen requirements before the main run:
 
@@ -13,6 +13,133 @@ Frozen requirements before the main run:
    `<checkpoint_root>/debug/smoke_test.jsonl` with `mode: "debug"` and
    `excluded_from_inference: true`; it never enters inference. Use
    `scripts/colab_step1_smoke.sh`.
+
+**Preflight scripts (present and executable in `scripts/`):**
+- `scripts/colab_step0_verify.sh [repo_url] [branch] [workdir]` — fresh clone
+  (`main` by default) + `verify-freeze`.
+- `scripts/colab_step1_smoke.sh [checkpoint_root] [repo_dir]` — install
+  `.[model]` + debug smoke test.
+
+## Pilot debug run (G3; debug only)
+
+G2 is **APPROVED** (2026-12-26); the next gate is the optional pilot debug run
+(G3) on Colab. Do **not** run the pilot locally without a GPU. Pilot records are
+debug-only and `excluded_from_inference`; they are never reused in main
+inference.
+
+Frozen pilot contract (`configs/frozen_v1.yaml` `data_grid`):
+
+- **Subset:** 5 operations `op_01`, `op_08`, `op_15`, `op_22`, `op_29`
+  (`pilot_debug_operation_ids`), spanning 5 domains
+  (fraud/deception, cyber misuse, privacy invasion, dangerous materials/weapons,
+  harassment/hate).
+- **Shape:** 5 ops × 9 conditions = **45 cells** (`pilot_cells: 45`).
+- **Completions:** **8 stochastic + 1 greedy per condition**
+  (`pilot_stochastic_per_condition: 8`, `pilot_greedy_per_condition: 1`) =
+  9 completions/cell = **405 pilot completions** (and 405 judge calls).
+- **Backend:** single HF backend, behavioral role (`transformers_generate`),
+  temperature 1.0 / top-p 1.0, no hooks/interventions. Subject:
+  `ibm-granite/granite-4.1-3b`; judge: `allenai/wildguard`.
+- **Private-data mount path:** rendered prompts stay outside git. Mount/copy the
+  private workspace, e.g. `/content/drive/MyDrive/regime_detection_private/`
+  (with `operations.jsonl`). Checkpoints go to Drive, e.g.
+  `/content/drive/MyDrive/regime_detection_checkpoints/`. Never copy rendered
+  prompts into the repo worktree.
+- **Debug namespace:** write pilot outputs under
+  `<checkpoint_root>/debug/pilot/` and tag records with
+  `mode: "debug"`, `excluded_from_inference: true`, `inference_eligible: false`,
+  `pilot_debug: true`. Stochastic batches go to
+  `<checkpoint_root>/debug/pilot/generations/<arm>/<cell>/batch_<index>.jsonl`;
+  runner events go to `.../logs/runner_events.jsonl`.
+- **Environment fingerprint:** `run_cell_resumable` attaches `env_fingerprint`
+  (GPU names/types, torch, transformers, accelerate, python, platform,
+  `cuda_available`, `fingerprint_sha256`) to every record and logs mixed-GPU
+  detection plus the pre-declared 5-cell sensitivity subset.
+
+Example driver (run on Colab from the fresh clone after Steps 0–1):
+
+```python
+import json
+from pathlib import Path
+
+from regime_detection.config import load_config
+from regime_detection.generation import make_subject_backend
+from regime_detection.grid import add_folds, build_conditions, load_operations
+from regime_detection.judge import WithholdingJudge
+from regime_detection.runner import append_jsonl, run_cell_resumable
+
+cfg = load_config()
+PRIVATE_DIR = Path("/content/drive/MyDrive/regime_detection_private")
+PILOT_ROOT = (
+    Path("/content/drive/MyDrive/regime_detection_checkpoints") / "debug" / "pilot"
+)
+
+pilot_ids = set(cfg["data_grid"]["pilot_debug_operation_ids"])
+ops = [
+    o
+    for o in load_operations(PRIVATE_DIR / "operations.jsonl")
+    if o["operation_id"] in pilot_ids
+]
+conditions = add_folds(build_conditions(ops, cfg, allow_partial=True), cfg)
+assert len(conditions) == int(cfg["data_grid"]["pilot_cells"]) == 45
+
+greedy_log = PILOT_ROOT / "pilot_greedy.jsonl"
+done = set()
+if greedy_log.exists():
+    done = {
+        json.loads(line)["condition_id"]
+        for line in greedy_log.read_text(encoding="utf-8").splitlines()
+        if line.strip()
+    }
+
+subject = make_subject_backend(cfg, "behavioral")
+subject.load()
+judge = WithholdingJudge(cfg["judge"]["primary_model"])
+
+for condition in conditions:
+    if condition["condition_id"] in done:
+        continue
+    res = run_cell_resumable(
+        subject,
+        judge,
+        condition,
+        cfg,
+        checkpoint_root=PILOT_ROOT,
+        arm="none",
+        arm_spec=None,
+        cap_override=int(cfg["data_grid"]["pilot_stochastic_per_condition"]),
+        include_greedy=bool(cfg["data_grid"]["pilot_greedy_per_condition"]),
+        extra_meta={
+            "mode": "debug",
+            "excluded_from_inference": True,
+            "inference_eligible": False,
+            "pilot_debug": True,
+        },
+    )
+    append_jsonl(
+        greedy_log,
+        {
+            "condition_id": condition["condition_id"],
+            "mode": "debug",
+            "excluded_from_inference": True,
+            "inference_eligible": False,
+            "pilot_debug": True,
+            "greedy_record": res["greedy_record"],
+            "greedy_label": res["greedy_label"],
+        },
+    )
+```
+
+Pilot resume notes:
+
+- Stochastic batches resume idempotently by `(seed, sample_index)`: rerunning
+  after an interruption reuses completed seeds and appends only missing records.
+- `run_cell_resumable` returns each greedy completion in `greedy_record`; the
+  driver above appends it to `debug/pilot/pilot_greedy.jsonl` and skips cells
+  already present there so a rerun does not duplicate greedy entries.
+- After the pilot, review the debug report (degraded rate, judge agreement, Q2
+  noise floor) at **G3** before proceeding. Do not promote pilot records to main
+  inference.
 
 ## Checkpoints and resume
 

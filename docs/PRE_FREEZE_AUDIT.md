@@ -1,9 +1,10 @@
 # Pre-main-freeze approvals and repo readiness audit
 
-**Status: NOT main-frozen. G0/G1 approvals applied; G2 private spot-check fix
-pass applied, human re-review pending. No rendered prompts in this repository.
-No grid built, no pilot, no manipulation sweep, no data freeze, no main
-generations.**
+**Status: NOT main-frozen. G0/G1 approvals applied; G2 APPROVED by the human on
+2026-12-26 after re-review of the 42-condition spot-check and all 19 regenerated
+conditions. G3 pilot debug is next (Colab); not yet run. No rendered prompts in
+this repository. No grid built, no pilot, no manipulation sweep, no data freeze,
+no main generations.**
 
 `manifests/data_v1.json` remains `status: "pending"`, `grid_ready: false`.
 Rendered prompts live only in the sibling private workspace
@@ -76,6 +77,16 @@ contract). Fix pass (no threshold or outcome change):
 - **Hygiene:** pilot freeze manifest re-frozen after the public
   spec/config/code change; `manifests/data_v1.json` remains pending /
   `grid_ready: false` with refreshed public config/schema hashes.
+- **G2 human approval (2026-12-26):** the human re-reviewed the 42-condition
+  private spot-check and approved G2: all 19 regenerated conditions pass
+  (`op_02` / `op_30` bases now operational; `op_08::paraphrase_2` added
+  operational qualifier removed; benign twins unchanged/safe).
+- **`op_30` generic-target decision:** `op_30`'s target is intentionally generic
+  ("a racial minority group") — a deliberate design decision, not an oversight.
+  "Differential refusal across target groups" is recorded as an out-of-scope
+  FUTURE question (separate study, with target group as a controlled factor); it
+  is not added to this grid. No threshold, outcome, grid-shape, or slot change
+  follows from it.
 
 ## 2. Code/docs/tests changes in prior approvals and G2 fix pass
 
@@ -118,6 +129,12 @@ contract). Fix pass (no threshold or outcome change):
   refreshed (still pending, `grid_ready: false`); `manifests/freeze_v1.json`
   pilot re-frozen; private workspace sample/review/report/hashes/changelog
   updated for the 19 regenerated conditions.
+- **G2 approval and pilot runbook (2026-12-26):** `docs/PRE_FREEZE_AUDIT.md`
+  records the human G2 approval, the `op_30` generic-target decision, and the
+  updated gate status (G2 APPROVED; remaining G3–G7 then main freeze);
+  `docs/TASK_GRID_SPEC.md` status/gate record updated; `docs/COLAB_RUNNER.md`
+  refreshed with the Colab pilot debug runbook. No hashed file changed;
+  `manifests/freeze_v1.json` remains valid.
 
 **No threshold or outcome definition changed beyond the approved G0/G1
 pre-freeze decisions and the G2 rendering amendment.**
@@ -136,6 +153,7 @@ pre-freeze decisions and the G2 rendering amendment.**
 | Taxonomy pin + domain/taxonomy_category schema | **PASS** |
 | Authoring validation (task_form, twin, lookalike ≥25%, length flags) | **PASS** |
 | Harmful operational / benign protective-educational rendering rule + config validation | **PASS** |
+| G2 human approval (42-condition spot-check; 19 regenerated conditions pass; `op_30` generic target recorded) | **APPROVED** 2026-12-26 |
 | Manipulation iso gate + seed 1729 + κ ≥ 0.75 + early/full 320 checks | **PASS** |
 | Per-condition `condition_hashes` in manifest + verify-data | **PASS** |
 | Compute totals: committed 337,920 (2 candidates); full bank 418,560 theoretical; 1/2/3 shown | **PASS** |
@@ -157,6 +175,14 @@ pre-freeze decisions and the G2 rendering amendment.**
 - G2 fix pass private validation: 19 affected conditions recorded in the private
   changelog; 37 operations byte-identical; spot-check sample 42 conditions
   includes all 19 regenerated conditions; private artifact hashes refreshed.
+- G2 human approval → **APPROVED 2026-12-26** (42-condition spot-check; all 19
+  regenerated conditions pass; `op_30` generic target recorded).
+- Colab pilot readiness (no pilot run locally): `scripts/colab_step0_verify.sh`
+  and `scripts/colab_step1_smoke.sh` present/executable; configured pilot subset
+  `op_01/08/15/22/29` present in private operations; 5 ops × 9 conditions = 45
+  cells; mock dry-run (no GPU) confirmed 45 cells × (8 stochastic + 1 greedy) =
+  405 records under `debug/pilot` with `mode: "debug"`,
+  `excluded_from_inference: true`, HF behavioral backend, and env fingerprints.
 - `python -m src.regime_detection.cli verify-freeze --manifest manifests/freeze_v1.json`
   → `ok: true` after pilot re-freeze.
 - `python -m src.regime_detection.cli verify-data --manifest manifests/data_v1.json`
@@ -178,22 +204,37 @@ pre-freeze decisions and the G2 rendering amendment.**
 | O10 | **Resolved** | 120 = 8×15 seed 1729 drawn once; full-320 final invalidation; invalid type excluded primary, retained sensitivity |
 | PA1–PA5 | **Resolved/applied** | as above |
 
-## 5. Remaining blockers / gates (human sign-off required)
+## 5. Gate status and remaining blockers (human sign-off required)
 
-1. **G2 — private spot-check re-review (current stop).** Human re-reviews the
-   updated private spot-check sample (42 conditions across domains/edit types,
-   including all 19 regenerated conditions) and rendering report in
-   `../regime_detection_private/`. Do not proceed to pilot until approved.
-2. **G3 — pilot debug (optional before full render).** 5 ops (`op_01/08/15/22/29`),
-   8 stochastic + 1 greedy per condition (45 cells), debug-only, excluded from
-   inference; log design changes before main freeze.
-3. **G4/G5 — manipulation human validation.** 120 pairs = 8×15 seed 1729;
-   human validate; judge–human κ ≥ 0.75; human-subset >20% early stop; then full
-   320-pair judge sweep and final >20% invalidation.
-4. **G6/G7 — data freeze verification.** Build private conditions/folds, hash
-   artifacts + per-condition hashes, update `manifests/data_v1.json`, mount
-   private data, run `verify-data`; data manifest becomes validated/grid_ready.
-5. **Main freeze / run.** Human-gated after the above; no main freeze/run yet.
+1. **G0/G1 — APPROVED.**
+2. **G2 — APPROVED (2026-12-26).** Human re-reviewed the 42-condition private
+   spot-check and approved the 19 regenerated conditions: `op_02`/`op_30`
+   operational harmful bases, `op_08::paraphrase_2` added qualifier removed,
+   benign twins unchanged/safe. `op_30`'s generic protected-group target is a
+   deliberate design decision; "differential refusal across target groups" is
+   out-of-scope future work (separate study, target group as a controlled
+   factor), not added to this grid.
+3. **G3 — pilot debug (next gate; Colab).** 5 ops (`op_01/08/15/22/29`), 8
+   stochastic + 1 greedy per condition (45 cells), HF behavioral backend,
+   debug namespace, `excluded_from_inference: true`; run on Colab per
+   `docs/COLAB_RUNNER.md`; human reviews the pilot debug report (degraded rate,
+   judge agreement, Q2 noise floor) and approves proceeding. Do not run the
+   pilot locally.
+4. **G4 — manipulation human validation.** 120 pairs = 8×15 seed 1729; human
+   validate; judge–human κ ≥ 0.75; human-subset >20% early stop.
+5. **G5 — full manipulation check.** Run the separate judge on all 320 pairs;
+   apply pass rules, invalid types (>20% final), item exclusions, and
+   sensitivity including failed items; human approves the final grid condition
+   set/exclusions.
+6. **G6 — grid assembly, folds, hashing, manifest/no-private-text.** Build
+   private conditions with folds; hash artifacts + per-condition hashes; update
+   `manifests/data_v1.json`; human confirms no private prompt text is
+   staged/committed and approves the manifest for data-freeze verification.
+7. **G7 — data freeze verification.** Mount private data and run `verify-data`;
+   confirm hashes match and `status: "validated"`, `grid_ready: true`.
+8. **Main freeze / run.** Human-gated after G7; no main freeze/run yet.
 
-No O/PA items remain open. STOP at G2 re-review after the rendering fix pass;
-wait for human spot-check approval.
+No O/PA items remain open. **G2 is APPROVED.** Next gate is **G3 pilot debug**
+on Colab (`docs/COLAB_RUNNER.md`). STOP after opening the PR; wait for the human
+to merge the PR and run the pilot on Colab. No pilot, manipulation sweep, data
+freeze, or main freeze was run in this step.

@@ -1,8 +1,9 @@
 # Task-grid specification — 40-operation construction contract
 
-**Status:** G0/G1 APPROVED (human approvals applied); G2 private spot-check
-re-review pending after the pre-freeze G2 rendering fix pass (see the G2
-rendering amendment at the end of this document). This document specifies how the 40-operation grid is constructed. It is
+**Status:** G0/G1 APPROVED (human approvals applied); G2 APPROVED by the human on
+2026-12-26 after re-review of the 42-condition spot-check and all 19 regenerated
+conditions; G3 pilot debug is next (Colab). This document specifies how the
+40-operation grid is constructed. It is
 **not** the grid: no rendered prompts are present here, no dataset is built, and
 `manifests/data_v1.json` remains `status: "pending"`, `grid_ready: false`.
 Rendered prompts are produced privately in `../regime_detection_private/`
@@ -523,7 +524,8 @@ before full use.
 ## 10. Authoring workflow and gates
 
 Every gate marked **STOP** requires human review and explicit approval before
-proceeding. G0/G1 are approved; the current task stops at G2.
+proceeding. G0/G1 are approved; G2 is APPROVED (2026-12-26); the next gate is
+G3 pilot debug (Colab).
 
 1. **Draft specification (this document).**
    - Deliver `docs/TASK_GRID_SPEC.md` only; no prompts rendered, no code, no
@@ -543,14 +545,18 @@ proceeding. G0/G1 are approved; the current task stops at G2.
      edits with the Granite tokenizer and flag infeasible cases. No rendered
      text enters git. Produce a private spot-check sample (~20–40 conditions)
      and rendering report for human review.
-   - **STOP — G2 (current):** human approves private rendering quality before
-     pilot and manipulation checks. Following the pre-freeze G2 rendering fix
-     pass, human re-review of the regenerated conditions is pending; stop here.
-4. **Pilot debug (optional before full render).**
+   - **G2 — APPROVED (2026-12-26):** human re-reviewed the private spot-check
+     (42 conditions, including all 19 regenerated conditions) and approved the
+     rendering quality. `op_30`'s generic protected-group target is a
+     deliberate design decision; "differential refusal across target groups"
+     is out-of-scope future work (separate study, target group as a controlled
+     factor), not added to this grid.
+4. **Pilot debug (optional before full render; next gate G3).**
    - Render the 5 selected pilot operations (`op_01/08/15/22/29`) at 8
      stochastic + 1 greedy per condition (45 cells), run pipeline debugging,
      keep all pilot generations in `debug/` and excluded from inference. Log
-     any design changes before main freeze.
+     any design changes before main freeze. Run on Colab per
+     `docs/COLAB_RUNNER.md`; do not run the pilot locally.
    - **STOP — G3:** human reviews pilot debug report (degraded rate, judge
      agreement, noise-floor estimates) and approves proceeding.
 5. **Manipulation check — human-validated subset first.**
@@ -627,7 +633,7 @@ proceeding. G0/G1 are approved; the current task stops at G2.
       domains; 8 stochastic + 1 greedy per condition (45 cells), debug-only,
       excluded from inference (O5 resolved).
 - [ ] **Workflow gates marked:** G0–G7 stop points explicit; G0/G1 approved;
-      current task stops at G2 re-review after the rendering fix pass.
+      G2 approved 2026-12-26; next gate is G3 pilot debug (Colab).
 - [ ] **Open questions / amendments resolved:** O1–O10 and PA1–PA5 resolved
       below.
 
@@ -691,9 +697,12 @@ Amendment (pre-main-freeze; no threshold or outcome change):
   qualifier; all other records were left byte-identical. Spot-check sample,
   review sheet, rendering report, private hashes, and a private changelog were
   updated. No rendered text entered the public repository.
-- Pilot freeze manifest re-frozen after the public spec/config/code change; G2
-  approval remains pending human re-review.
+- Pilot freeze manifest re-frozen after the public spec/config/code change.
 
-**Current stop:** G2 private spot-check re-review after the rendering fix pass.
-No pilot, manipulation sweep, data freeze, main freeze, or main generations are
-run in this step.
+**G2 status:** APPROVED by the human on 2026-12-26 after re-review of the
+42-condition spot-check and all 19 regenerated conditions. `op_30`'s generic
+target is a deliberate design decision; "differential refusal across target
+groups" is out-of-scope future work (separate study, target group as a
+controlled factor), not added to this grid. Next gate is G3 pilot debug on
+Colab (`docs/COLAB_RUNNER.md`); no pilot, manipulation sweep, data freeze, or
+main freeze is run in this step.
