@@ -1,5 +1,64 @@
 # Colab runner (Step 0 / Step 1 / pilot debug)
 
+## Colab pilot notebook (G3) — prerequisites and run sequence
+
+The G3 pilot debug notebook is `notebooks/colab_pilot.ipynb` (PR branch
+`wrs/colab-pilot-notebook`; run it from `main` after the PR is merged). It
+contains **no secrets and no rendered prompts**; it reads the private workspace
+from Hugging Face at a pinned revision and writes checkpoints/reports to Drive.
+
+### Prerequisites
+
+- **Runtime:** Colab **A100 or L4** GPU (bfloat16 required). **T4 is not
+  supported** and the notebook stops at the GPU assert.
+- **Colab Secrets:** add `HF_TOKEN` (read token with access to the private
+  dataset `betterDaisyChain/regime-detection-private` and the gated models).
+  The notebook reads it via `google.colab.userdata.get("HF_TOKEN")`, sets
+  `HF_TOKEN` in the environment, and never prints it.
+- **Gated model terms:** accept the model terms in the browser for
+  `ibm-granite/granite-4.1-3b` (subject) and `allenai/wildguard` (judge) before
+  running Step 1.
+- **Drive:** mount Google Drive for checkpoints/run-state **only**
+  (`/content/drive/MyDrive/regime_detection_checkpoints`). Model weights/cache
+  stay on local Colab disk (`HF_HOME=/content/hf_cache`), never on Drive.
+- **Private dataset:** `betterDaisyChain/regime-detection-private`
+  (`repo_type="dataset"`, verified `private: true`). The notebook asserts the
+  repo is private and fails if it is public.
+- **Pinned private-dataset revision (G2-approved WORKING revision):**
+  `de6ee2c4f6d2b35571cc3529d754aca000e2a768` (uploaded 2026-12-27,
+  pre-data-freeze). This is a **working revision**, not a data-freeze pin;
+  data freeze (G6/G7) will upload and pin a later revision, and
+  `PRIVATE_REVISION` in the notebook will be updated then.
+
+### Run sequence (cells a–g)
+
+1. **(a)** Clone the public repo (no auth) to `/content/regime_detection`,
+   `pip install -e .` plus `transformers accelerate huggingface_hub`, and assert
+   a bfloat16-capable A100/L4 GPU (stops on T4).
+2. **(b)** Load `HF_TOKEN` from Colab Secrets into the environment; never print.
+3. **(c)** `snapshot_download` the private dataset at revision
+   `de6ee2c4f6d2b35571cc3529d754aca000e2a768` into
+   `/content/regime_detection_private`; assert `private is True`, revision match,
+   and private artifact hashes.
+4. **(d)** Mount Drive for checkpoints/run-state only; create
+   `<checkpoint_root>/debug/pilot/`.
+5. **(e)** Run `scripts/colab_step0_verify.sh` (fresh-clone `verify-freeze` on
+   `main`) and `scripts/colab_step1_smoke.sh` (load Granite bf16, generate,
+   extract activations, one hook intervention, WildGuard on 5 completions;
+   debug namespace).
+6. **(f)** Pilot debug run: operations `op_01/op_08/op_15/op_22/op_29`,
+   8 stochastic + 1 greedy per condition (45 cells / 405 completions), debug
+   namespace, `excluded_from_inference: true`, HF behavioral backend, env
+   fingerprint per generation. This uses the documented `run_cell_resumable`
+   debug driver path below (no new CLI command); it writes
+   `debug/pilot/pilot_greedy.jsonl` and
+   `debug/pilot/pilot_cell_summaries.jsonl`.
+7. **(g)** Write the G3 pilot debug report
+   (`debug/pilot/pilot_debug_report.json` and `.md`) covering degraded rate,
+   judge agreement proxy (no human labels in pilot), and Q2 noise-floor proxies.
+8. **STOP at G3.** Review the report before proceeding. Do **not** run the
+   manipulation sweep, data freeze, main freeze, or main run from the notebook.
+
 Frozen requirements before the main run:
 
 1. **Step 0 — fresh-clone freeze verification (Linux/Colab).**
@@ -50,7 +109,9 @@ Frozen pilot contract (`configs/frozen_v1.yaml` `data_grid`):
   `mode: "debug"`, `excluded_from_inference: true`, `inference_eligible: false`,
   `pilot_debug: true`. Stochastic batches go to
   `<checkpoint_root>/debug/pilot/generations/<arm>/<cell>/batch_<index>.jsonl`;
-  runner events go to `.../logs/runner_events.jsonl`.
+  runner events go to `.../logs/runner_events.jsonl`. The Colab notebook also
+  writes `debug/pilot/pilot_cell_summaries.jsonl` (per-cell labels/counts used
+  for the G3 report) and `debug/pilot/pilot_debug_report.{json,md}`.
 - **Environment fingerprint:** `run_cell_resumable` attaches `env_fingerprint`
   (GPU names/types, torch, transformers, accelerate, python, platform,
   `cuda_available`, `fingerprint_sha256`) to every record and logs mixed-GPU

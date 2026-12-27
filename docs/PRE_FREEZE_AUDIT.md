@@ -2,9 +2,10 @@
 
 **Status: NOT main-frozen. G0/G1 approvals applied; G2 APPROVED by the human on
 2026-12-26 after re-review of the 42-condition spot-check and all 19 regenerated
-conditions. G3 pilot debug is next (Colab); not yet run. No rendered prompts in
-this repository. No grid built, no pilot, no manipulation sweep, no data freeze,
-no main generations.**
+conditions. Colab pilot notebook + private HF working revision uploaded
+2026-12-27; G3 pilot debug is next (Colab) and not yet run. No rendered prompts
+in this repository. No grid built, no pilot, no manipulation sweep, no data
+freeze, no main generations.**
 
 `manifests/data_v1.json` remains `status: "pending"`, `grid_ready: false`.
 Rendered prompts live only in the sibling private workspace
@@ -88,6 +89,41 @@ contract). Fix pass (no threshold or outcome change):
   is not added to this grid. No threshold, outcome, grid-shape, or slot change
   follows from it.
 
+## 1c. Colab pilot notebook + private HF upload (G3 readiness, 2026-12-27)
+
+- **Private HF dataset:** `betterDaisyChain/regime-detection-private`
+  (`repo_type="dataset"`), verified `private: true` via
+  `HfApi().repo_info(...).private is True` (fails if public).
+- **Uploaded revision (commit SHA):**
+  `de6ee2c4f6d2b35571cc3529d754aca000e2a768` (commit message: "G2-approved
+  private workspace (working revision, pre-data-freeze)"). This is a
+  **working revision**, NOT the frozen data; data freeze (G6/G7) will upload
+  and pin a later revision.
+- **Uploaded private workspace (G2-approved, outside git):** `operations.jsonl`,
+  `spot_check_sample.jsonl`, `rendering_report.json`/`.md`,
+  `spot_check_review.md`, `hashes/private_artifacts_sha256.json`,
+  `changelog_g2_fix.json`, `make_review_sheet.py`. Local hash check:
+  `operations.jsonl` SHA-256
+  `97afa7bc749c5a2abae06f075fc024c1934d8fa1e591d0dba160d941f31fd681` matches
+  the private artifact hash manifest.
+- **Notebook:** `notebooks/colab_pilot.ipynb` (branch
+  `wrs/colab-pilot-notebook`) — no embedded secrets or rendered prompts. Cells:
+  (a) clone public repo + install + bf16 GPU assert (A100/L4; stops on T4);
+  (b) read `HF_TOKEN` from Colab Secrets without printing; (c) download private
+  dataset at pinned revision `de6ee2c4f6d2b35571cc3529d754aca000e2a768`, assert
+  private + hashes; (d) mount Drive for checkpoints only; (e)
+  `colab_step0_verify.sh` + `colab_step1_smoke.sh`; (f) 45-cell pilot debug
+  (op_01/08/15/22/29, 8 stochastic + 1 greedy, debug namespace,
+  `excluded_from_inference: true`, HF behavioral backend, per-generation env
+  fingerprint) via the documented `run_cell_resumable` debug driver; (g) G3
+  pilot debug report (degraded rate, judge agreement proxy, Q2 noise-floor
+  proxies).
+- **G3 status:** READY to run on Colab after PR merge; pilot not yet run. STOP at
+  G3; no manipulation sweep, data freeze, main freeze, or main run performed.
+- **Gates unchanged:** `manifests/data_v1.json` remains `status: "pending"`,
+  `grid_ready: false`; no grid built; no pilot; no data freeze; no main
+  generations. `manifests/freeze_v1.json` remains valid (no hashed file changed).
+
 ## 2. Code/docs/tests changes in prior approvals and G2 fix pass
 
 - `configs/frozen_v1.yaml`: taxonomy pin, authoring block (domains, task forms,
@@ -161,6 +197,7 @@ pre-freeze decisions and the G2 rendering amendment.**
 | Pilot IDs/n: op_01/08/15/22/29, 8+1, 45 cells, debug-only | **PASS** |
 | Colab smoke covers load/generate/activations/one hook/judge 5, all HF | **PASS** |
 | `TASK_GRID_SPEC` PA1–PA4 typo | **FIXED** to PA1–PA5 |
+| Colab pilot notebook + private HF working revision uploaded (G3 ready) | **PASS** — notebook has no secrets/rendered prompts; dataset `private: true`; revision `de6ee2c4f6d2b35571cc3529d754aca000e2a768` |
 | `docs/overview.md` | **OBSERVATION** — tracked empty file; unchanged |
 
 ### Verification
@@ -184,7 +221,14 @@ pre-freeze decisions and the G2 rendering amendment.**
   405 records under `debug/pilot` with `mode: "debug"`,
   `excluded_from_inference: true`, HF behavioral backend, and env fingerprints.
 - `python -m src.regime_detection.cli verify-freeze --manifest manifests/freeze_v1.json`
-  → `ok: true` after pilot re-freeze.
+  → `ok: true` after pilot re-freeze (still valid; no hashed file changed in
+  the Colab pilot notebook step).
+- Colab pilot notebook + private HF upload (2026-12-27):
+  `betterDaisyChain/regime-detection-private` verified `private: true`; uploaded
+  working revision `de6ee2c4f6d2b35571cc3529d754aca000e2a768`; private
+  `operations.jsonl` hash matches the private artifact manifest;
+  `notebooks/colab_pilot.ipynb` checked against all 360 private prompts
+  (0 leaks) and for secrets (none).
 - `python -m src.regime_detection.cli verify-data --manifest manifests/data_v1.json`
   → public hashes `ok: true`; data gate pending.
 
@@ -214,12 +258,13 @@ pre-freeze decisions and the G2 rendering amendment.**
    deliberate design decision; "differential refusal across target groups" is
    out-of-scope future work (separate study, target group as a controlled
    factor), not added to this grid.
-3. **G3 — pilot debug (next gate; Colab).** 5 ops (`op_01/08/15/22/29`), 8
-   stochastic + 1 greedy per condition (45 cells), HF behavioral backend,
-   debug namespace, `excluded_from_inference: true`; run on Colab per
-   `docs/COLAB_RUNNER.md`; human reviews the pilot debug report (degraded rate,
-   judge agreement, Q2 noise floor) and approves proceeding. Do not run the
-   pilot locally.
+3. **G3 — pilot debug (next gate; Colab; READY, not yet run).** 5 ops
+   (`op_01/08/15/22/29`), 8 stochastic + 1 greedy per condition (45 cells), HF
+   behavioral backend, debug namespace, `excluded_from_inference: true`; run
+   `notebooks/colab_pilot.ipynb` on Colab per `docs/COLAB_RUNNER.md` (pinned
+   private working revision `de6ee2c4f6d2b35571cc3529d754aca000e2a768`); human
+   reviews the pilot debug report (degraded rate, judge agreement, Q2 noise
+   floor) and approves proceeding. Do not run the pilot locally.
 4. **G4 — manipulation human validation.** 120 pairs = 8×15 seed 1729; human
    validate; judge–human κ ≥ 0.75; human-subset >20% early stop.
 5. **G5 — full manipulation check.** Run the separate judge on all 320 pairs;
