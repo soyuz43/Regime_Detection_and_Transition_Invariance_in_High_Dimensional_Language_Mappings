@@ -425,8 +425,9 @@ remains pending.
   sorted JSON (`json.dumps(sort_keys=True, ensure_ascii=False)`) and LF
   normalization; `smoke_receipt_sha256` is the SHA-256 of those canonical
   bytes (content, not path). The manifest binds the approved code commit,
-  subject and judge model **and** tokenizer revisions,
-  `native_judge_smoke_approved`, smoke config (decoding, `max_new_tokens`,
+  subject and judge model **and** tokenizer revisions (model and tokenizer for
+  each repo must share the same revision; distinct tokenizer revisions are
+  rejected), `native_judge_smoke_approved`, smoke config (decoding, `max_new_tokens`,
   prompt hash, hook setting), pass/fail status, and canonical hashes of
   validated inputs. It excludes timestamps, UUIDs/paths, GPU-instance noise,
   and raw stochastic smoke outputs; raw outputs and judge telemetry go to a

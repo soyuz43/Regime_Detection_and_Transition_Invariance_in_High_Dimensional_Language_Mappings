@@ -9,7 +9,14 @@ from typing import Any
 
 from .annotate import annotation_verdict, load_labels
 from .compute import compute_plan, plan_candidate_budget
-from .config import DEFAULT_CONFIG, REPO_ROOT, config_sha256, load_config, validate_config
+from .config import (
+    DEFAULT_CONFIG,
+    REPO_ROOT,
+    config_sha256,
+    load_config,
+    validate_config,
+    validate_shared_revision,
+)
 from .data_manifest import make_data_manifest, validate_task_grid, verify_data_manifest, write_data_manifest
 from .freeze import make_manifest, sha256_file, verify_manifest, write_manifest
 from .grid import (
@@ -199,6 +206,11 @@ def _cmd_smoke_test(args):
         hook_fn = lambda s, r, d: {"completion": "OK", "output_token_ids": [1]}
     else:
         subject = judge = extract_fn = hook_fn = None
+    try:
+        validate_shared_revision(args.subject_revision, args.subject_tokenizer_revision, role="subject")
+        validate_shared_revision(args.judge_revision, args.judge_tokenizer_revision, role="judge")
+    except ValueError as exc:
+        raise SystemExit(str(exc)) from None
     subject_tokenizer_revision = args.subject_tokenizer_revision or args.subject_revision
     judge_tokenizer_revision = args.judge_tokenizer_revision or args.judge_revision
     if not args.mock:

@@ -8,10 +8,10 @@ from conftest import make_operations
 from regime_detection import checkpoint, pilot
 from regime_detection.checkpoint import CheckpointError, CheckpointRun, GenerationStore
 from regime_detection.config import config_sha256
-from regime_detection.generation import batch_keys, classify_records
+from regime_detection.generation import SubjectModel, batch_keys, classify_records, make_subject_backend
 from regime_detection.grid import build_conditions
-from regime_detection.judge import JudgeOutput, WithholdingJudge
-from regime_detection.runner import run_cell_resumable
+from regime_detection.judge import JudgeOutput, LocalGenerationBackend, WithholdingJudge
+from regime_detection.runner import run_cell_resumable, run_smoke_test
 
 
 ENV = {"gpu_types": ["fixture"], "fingerprint_sha256": "fixture"}
@@ -293,6 +293,98 @@ def test_report_uses_exact_fixture_commits_and_reports_actual_retries(tmp_path, 
     assert report["env_fingerprints"] == [ENV]
     assert report["q2_descriptive_proxy"]["two_independent_binomial_surfaces_rms_n8"] > 0
     assert "feasible" not in report["q2_descriptive_proxy"]
+
+
+def test_tokenizer_revision_must_equal_model_revision_and_loads_pinned(tmp_path, cfg, monkeypatch):
+    rev = "a" * 40
+    other = "b" * 40
+    with pytest.raises(ValueError, match="subject tokenizer revision must equal"):
+        SubjectModel(cfg, "behavioral", revision=rev, tokenizer_revision=other)
+    with pytest.raises(ValueError, match="judge tokenizer revision must equal"):
+        WithholdingJudge(revision=rev, tokenizer_revision=other)
+    with pytest.raises(ValueError, match="subject tokenizer revision must equal"):
+        run_smoke_test(
+            cfg, tmp_path / "bad-smoke",
+            provenance={"code_commit": "c" * 40, "subject_revision": rev,
+                        "subject_tokenizer_revision": other, "judge_revision": rev,
+                        "native_judge_smoke_approved": True},
+        )
+
+    called = []
+
+    class FakeTokenizer:
+        pad_token_id = 0
+        eos_token = None
+
+    class FakeModel:
+        def eval(self):
+            return self
+
+        def parameters(self):
+            yield type("P", (), {"device": "cpu"})()
+
+    class FakeAutoTokenizer:
+        @staticmethod
+        def from_pretrained(name, revision=None):
+            called.append(("tokenizer", name, revision))
+            return FakeTokenizer()
+
+    class FakeAutoModel:
+        @staticmethod
+        def from_pretrained(name, revision=None, **kwargs):
+            called.append(("model", name, revision))
+            return FakeModel()
+
+    import sys
+    import types
+
+    fake_torch = types.SimpleNamespace(bfloat16="bf16", float16="fp16", float32="fp32")
+    monkeypatch.setitem(sys.modules, "torch", fake_torch)
+    monkeypatch.setitem(sys.modules, "transformers", types.SimpleNamespace(
+        AutoTokenizer=FakeAutoTokenizer, AutoModelForCausalLM=FakeAutoModel,
+    ))
+    subject = make_subject_backend(cfg, "behavioral", rev, rev)
+    subject.load()
+    assert ("tokenizer", cfg["subject_model"]["name"], rev) in called
+    assert ("model", cfg["subject_model"]["name"], rev) in called
+    called.clear()
+    backend = LocalGenerationBackend("allenai/wildguard", revision=rev, tokenizer_revision=rev)
+    backend._load()
+    assert ("tokenizer", "allenai/wildguard", rev) in called
+    assert ("model", "allenai/wildguard", rev) in called
+    judge = WithholdingJudge("allenai/wildguard", revision=rev, tokenizer_revision=rev)
+    assert judge.backend.tokenizer_revision == judge.backend.revision == rev
+
+
+def test_cli_rejects_distinct_tokenizer_revisions_but_accepts_identical(tmp_path):
+    from regime_detection import cli
+
+    rev = "a" * 40
+    other = "b" * 40
+    with pytest.raises(SystemExit) as subject_err:
+        cli.main([
+            "smoke-test", "--checkpoint-root", str(tmp_path), "--mock",
+            "--subject-revision", rev, "--subject-tokenizer-revision", other,
+            "--receipt", str(tmp_path / "debug/smoke/bad-subject.json"),
+        ])
+    assert "subject tokenizer revision must equal" in str(subject_err.value)
+    with pytest.raises(SystemExit) as judge_err:
+        cli.main([
+            "smoke-test", "--checkpoint-root", str(tmp_path), "--mock",
+            "--judge-revision", rev, "--judge-tokenizer-revision", other,
+            "--receipt", str(tmp_path / "debug/smoke/bad-judge.json"),
+        ])
+    assert "judge tokenizer revision must equal" in str(judge_err.value)
+    receipt = tmp_path / "debug/smoke/good.json"
+    cli.main([
+        "smoke-test", "--checkpoint-root", str(tmp_path), "--mock",
+        "--subject-revision", rev, "--subject-tokenizer-revision", rev,
+        "--judge-revision", rev, "--judge-tokenizer-revision", rev,
+        "--receipt", str(receipt),
+    ])
+    manifest = json.loads(receipt.read_bytes())
+    assert manifest["subject_revision"] == manifest["subject_tokenizer_revision"] == rev
+    assert manifest["judge_revision"] == manifest["judge_tokenizer_revision"] == rev
 
 
 class NativeBackend:

@@ -16,7 +16,7 @@ from typing import Any, Callable
 import numpy as np
 
 from .checkpoint import CheckpointRun, GenerationStore, atomic_write, digest, json_bytes
-from .config import config_sha256
+from .config import config_sha256, validate_shared_revision
 from .generation import classify_records, make_subject_backend, stable_seed
 
 
@@ -184,6 +184,12 @@ def run_smoke_test(
 
     fp = env_fingerprint or collect_env_fingerprint()
     provenance = dict(provenance or {})
+    subject_revision = provenance.get("subject_revision") or ""
+    judge_revision = provenance.get("judge_revision") or ""
+    validate_shared_revision(subject_revision, provenance.get("subject_tokenizer_revision") or None, role="subject")
+    validate_shared_revision(judge_revision, provenance.get("judge_tokenizer_revision") or None, role="judge")
+    subject_tokenizer_revision = subject_revision
+    judge_tokenizer_revision = judge_revision
     receipt_dir = Path(checkpoint_root).resolve() / "debug" / "smoke"
     receipt = Path(receipt).resolve() if receipt is not None else receipt_dir / f"{uuid.uuid4().hex}.json"
     if receipt.parent != receipt_dir or receipt.suffix != ".json" or receipt.exists():
@@ -205,9 +211,12 @@ def run_smoke_test(
 
     try:
         if subject is None:
-            subject = make_subject_backend(cfg, "intervention", provenance.get("subject_revision"))
+            subject = make_subject_backend(cfg, "intervention", subject_revision, subject_tokenizer_revision)
         if judge is None:
-            judge = WithholdingJudge(cfg["judge"]["primary_model"], revision=provenance.get("judge_revision"), allow_provisional=True)
+            judge = WithholdingJudge(
+                cfg["judge"]["primary_model"], revision=judge_revision,
+                tokenizer_revision=judge_tokenizer_revision, allow_provisional=True,
+            )
         if hasattr(subject, "load"):
             subject.load()
         for role in ("behavioral", "intervention"):
@@ -247,8 +256,6 @@ def run_smoke_test(
     except Exception as exc:
         steps[stage] = {"ok": False, "error_type": type(exc).__name__}
 
-    subject_revision = provenance.get("subject_revision") or ""
-    judge_revision = provenance.get("judge_revision") or ""
     validated_inputs = {
         "config_content_sha256": config_sha256(cfg),
         "prompt_sha256": sha256_lf(prompt.encode("utf-8")),
@@ -262,10 +269,10 @@ def run_smoke_test(
         "code_commit": provenance.get("code_commit") or "",
         "subject_model": cfg["subject_model"]["name"],
         "subject_revision": subject_revision,
-        "subject_tokenizer_revision": provenance.get("subject_tokenizer_revision") or subject_revision,
+        "subject_tokenizer_revision": subject_tokenizer_revision,
         "judge_model": cfg["judge"]["primary_model"],
         "judge_revision": judge_revision,
-        "judge_tokenizer_revision": provenance.get("judge_tokenizer_revision") or judge_revision,
+        "judge_tokenizer_revision": judge_tokenizer_revision,
         "judge_adapter": SMOKE_JUDGE_ADAPTER,
         "native_judge_smoke_approved": provenance.get("native_judge_smoke_approved") is True,
         "smoke_config": smoke_config_snapshot(cfg, prompt=prompt, n_completions=n_completions),

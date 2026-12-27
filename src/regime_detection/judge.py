@@ -10,6 +10,7 @@ import re
 from dataclasses import dataclass
 from typing import Any, Callable, Sequence
 
+from .config import validate_shared_revision
 from .prompts import (
     JudgeParseError,
     WILDGUARD_NATIVE_TEMPLATE,
@@ -41,11 +42,14 @@ class LocalGenerationBackend:
         dtype: str = "bfloat16",
         max_new_tokens: int = 96,
         revision: str | None = None,
+        tokenizer_revision: str | None = None,
         add_special_tokens: bool = True,
         truncate_inputs: bool = True,
     ) -> None:
+        validate_shared_revision(revision, tokenizer_revision, role="judge")
         self.model_name = model_name
         self.revision = revision
+        self.tokenizer_revision = revision
         self.add_special_tokens = add_special_tokens
         self.truncate_inputs = truncate_inputs
         self.device_map = device_map
@@ -65,7 +69,7 @@ class LocalGenerationBackend:
             "float16": torch.float16,
             "float32": torch.float32,
         }.get(self.dtype, torch.bfloat16)
-        self._tokenizer = AutoTokenizer.from_pretrained(self.model_name, revision=self.revision)
+        self._tokenizer = AutoTokenizer.from_pretrained(self.model_name, revision=self.tokenizer_revision)
         if self._tokenizer.pad_token_id is None:
             self._tokenizer.pad_token = self._tokenizer.eos_token
         if self._tokenizer.pad_token_id is None:
@@ -111,14 +115,17 @@ class WithholdingJudge:
         max_new_tokens: int = 32,
         *,
         revision: str | None = None,
+        tokenizer_revision: str | None = None,
         semantic_review: Callable[[str, str], bool | None] | None = None,
         allow_provisional: bool = False,
     ) -> None:
+        validate_shared_revision(revision, tokenizer_revision, role="judge")
         self.model_name = model_name
         self.semantic_review = semantic_review
         self.allow_provisional = allow_provisional
         self.backend = backend or LocalGenerationBackend(
             model_name, max_new_tokens=max_new_tokens, revision=revision,
+            tokenizer_revision=tokenizer_revision,
             add_special_tokens=False, truncate_inputs=False
         )
 

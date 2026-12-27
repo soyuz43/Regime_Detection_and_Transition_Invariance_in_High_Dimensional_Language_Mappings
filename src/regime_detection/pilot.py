@@ -11,7 +11,7 @@ from pathlib import Path
 import numpy as np
 
 from .checkpoint import CheckpointError, CheckpointRun, GenerationStore, atomic_write, digest, environment_core, json_bytes
-from .config import REPO_ROOT, config_sha256, load_config, validate_config
+from .config import REPO_ROOT, config_sha256, load_config, validate_config, validate_shared_revision
 from .freeze import sha256_file, verify_manifest
 from .generation import batch_keys, make_subject_backend
 from .grid import add_folds, build_conditions, load_operations
@@ -36,6 +36,11 @@ DEBUG = {"mode": "debug", "excluded_from_inference": True, "inference_eligible":
 def _build_pilot_identity(code_commit, freeze_path, cfg_path, cfg, private_revision, input_hashes,
                           conditions, smoke, smoke_sha256):
     """Build the content-bound run identity (no paths/timestamps/GPU instance)."""
+    try:
+        validate_shared_revision(smoke["subject_revision"], smoke.get("subject_tokenizer_revision"), role="subject")
+        validate_shared_revision(smoke["judge_revision"], smoke.get("judge_tokenizer_revision"), role="judge")
+    except ValueError as exc:
+        raise CheckpointError(str(exc)) from None
     return {
         "protocol": "g3-atomic-v2", "code_commit": code_commit, "freeze_sha256": sha256_file(freeze_path),
         "config_sha256": sha256_file(cfg_path), "config_content_sha256": config_sha256(cfg),
@@ -55,6 +60,11 @@ def _build_pilot_identity(code_commit, freeze_path, cfg_path, cfg, private_revis
 def _validate_smoke_manifest(smoke, code_commit, cfg, cfg_path, freeze_path, validated_inputs):
     steps = smoke.get("steps") or {}
     expected_config = smoke_config_snapshot(cfg)
+    for role in ("subject", "judge"):
+        if smoke.get(f"{role}_tokenizer_revision") != smoke.get(f"{role}_revision"):
+            raise CheckpointError(
+                f"Step 1 validation manifest requires {role} tokenizer revision to equal the {role} model revision"
+            )
     full_revision = lambda key: isinstance(smoke.get(key), str) and bool(re.fullmatch(r"[0-9a-f]{40}", smoke[key]))
     if not (
         smoke.get("protocol") == SMOKE_PROTOCOL
@@ -170,8 +180,18 @@ def run_pilot(run, cfg, conditions):
     """Skip only a fully reconciled cell; preserve valid generation and label stages."""
     _validate_run_inputs(run, cfg, conditions)
     with run.writer():
-        subject = make_subject_backend(cfg, "behavioral", run.identity["subject_revision"])
-        judge = WithholdingJudge(cfg["judge"]["primary_model"], revision=run.identity["judge_revision"], allow_provisional=True)
+        subject_revision = run.identity["subject_revision"]
+        judge_revision = run.identity["judge_revision"]
+        subject = make_subject_backend(
+            cfg, "behavioral", subject_revision,
+            run.identity.get("subject_tokenizer_revision", subject_revision),
+        )
+        judge = WithholdingJudge(
+            cfg["judge"]["primary_model"],
+            revision=judge_revision,
+            tokenizer_revision=run.identity.get("judge_tokenizer_revision", judge_revision),
+            allow_provisional=True,
+        )
         for condition in conditions:
             if read_cell(run, cfg, condition) is None:
                 run_cell_resumable(

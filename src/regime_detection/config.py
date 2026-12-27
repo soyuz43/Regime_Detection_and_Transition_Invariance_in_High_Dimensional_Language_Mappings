@@ -30,6 +30,16 @@ def config_sha256(cfg: dict[str, Any]) -> str:
     return hashlib.sha256(blob).hexdigest()
 
 
+def validate_shared_revision(model_revision: str | None, tokenizer_revision: str | None, *, role: str) -> str | None:
+    """Require model and tokenizer to come from the same HF repo revision."""
+    if tokenizer_revision is not None and tokenizer_revision != model_revision:
+        raise ValueError(
+            f"{role} tokenizer revision must equal the {role} model revision; "
+            "separate revisions are not supported"
+        )
+    return model_revision
+
+
 def _get(cfg: dict[str, Any], dotted: str) -> Any:
     cur: Any = cfg
     for part in dotted.split("."):

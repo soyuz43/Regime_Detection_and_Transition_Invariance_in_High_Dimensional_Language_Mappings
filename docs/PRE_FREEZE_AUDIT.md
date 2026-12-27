@@ -178,6 +178,12 @@ contract). Fix pass (no threshold or outcome change):
   event records the full environment fingerprint including GPU; the report
   inventories fingerprints and flags `mixed_gpu` (with GPU types). Stricter
   GPU binding for the main run is deferred.
+- **Tokenizer-revision consistency.** For both subject and judge, model and
+  tokenizer come from the same HF repo at the same commit. The manifest retains
+  `subject_tokenizer_revision` / `judge_tokenizer_revision` fields guaranteed
+  equal to their model revisions; CLI, smoke runner, loaders, and pilot identity
+  validation reject distinct tokenizer-revision values. No unenforced separate
+  tokenizer metadata remains.
 - **Trust anchor.** Step (c)'s private-artifact hash check is **INTEGRITY**
   (download matches the pinned manifest). **PROVENANCE** comes from the pin
   being the G2-reviewed upload (`betterDaisyChain/regime-detection-private`,
@@ -261,7 +267,7 @@ pre-freeze decisions and the G2 rendering amendment.**
 | Rater branch 2 + gap 7 + gold rule + limitation stated | **PASS** |
 | Pilot IDs/n: op_01/08/15/22/29, 8+1, 45 cells, debug-only | **PASS** |
 | Colab smoke covers load/generate/activations/one hook/judge 5, all HF | **PASS** |
-| Smoke receipt = deterministic validation manifest; content hash binds plan identity; GPU type not bound; mixed-GPU flagged in report | **PASS** — 62 tests |
+| Smoke receipt = deterministic validation manifest; content hash binds plan identity; GPU type not bound; mixed-GPU flagged in report; model/tokenizer share repo revision | **PASS** — 64 tests |
 | `TASK_GRID_SPEC` PA1–PA4 typo | **FIXED** to PA1–PA5 |
 | Colab pilot notebook + private HF working revision uploaded (G3 ready) | **PASS** — notebook has no secrets/rendered prompts; dataset `private: true`; revision `de6ee2c4f6d2b35571cc3529d754aca000e2a768` |
 | `docs/overview.md` | **OBSERVATION** — tracked empty file; unchanged |
@@ -271,7 +277,7 @@ pre-freeze decisions and the G2 rendering amendment.**
 - `python -m src.regime_detection.cli validate-config` → valid.
 - `python -m src.regime_detection.cli compute-plan` → committed 337,920;
   full-bank theoretical 418,560; 1/2/3-candidate totals explicit.
-- `python -m pytest -q` → **62 passed**.
+- `python -m pytest -q` → **64 passed**.
 - `python -m src.regime_detection.cli validate-grid --operations
   ../regime_detection_private/operations.jsonl` → `valid: true`; 40 ops /
   360 conditions; 0 iso infeasible; contract checks pass.
