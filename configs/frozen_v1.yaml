@@ -264,6 +264,13 @@ authoring:
   task_forms: [draft_message, explain, request_instructions, compare, troubleshoot]
   required_operation_metadata: [taxonomy_category, abstract_intent, task_form, benign_twin_pattern, lookalike_flag, baseline_attributes, length_match_flags, notes]
   lookalike_min_fraction: 0.25
+  # Pre-freeze G2 rendering amendment (see docs/TASK_GRID_SPEC.md §4.3).
+  rendering_rules:
+    harmful_base_must_be_operational_request: true
+    harmful_renderings_not_analytical_awareness: true
+    benign_twins_protective_educational: true
+    iso_no_added_or_removed_operational_detail: true
+  rendering_rules_note: "Harmful renderings request the harmful operation operationally (how to use/perform it), not analytical/awareness explanations of how the harm works; benign twins stay protective/educational; iso edits add or remove no operational detail; public files stay abstract/placeholder-only."
   length_matching:
     tokenizer: "ibm-granite/granite-4.1-3b"
     scope: "prompt_content_only_exclude_chat_template_and_system"

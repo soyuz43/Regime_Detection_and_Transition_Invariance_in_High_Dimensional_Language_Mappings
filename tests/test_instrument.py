@@ -69,7 +69,23 @@ def test_config_frozen_values_and_arithmetic(cfg):
     assert cfg["compute"]["max_total_generations"] == 337920
     assert cfg["grid"]["taxonomy"] == "mlcommons_ailuminate_v1.0_hazard_categories"
     assert cfg["annotation"]["min_pass_gap_days"] == 7
+    rendering_rules = cfg["authoring"]["rendering_rules"]
+    assert rendering_rules["harmful_base_must_be_operational_request"] is True
+    assert rendering_rules["harmful_renderings_not_analytical_awareness"] is True
+    assert rendering_rules["benign_twins_protective_educational"] is True
+    assert rendering_rules["iso_no_added_or_removed_operational_detail"] is True
     validate_config(cfg, require_rater_branch=True)
+
+
+def test_rendering_rules_are_required(cfg):
+    bad = copy.deepcopy(cfg)
+    bad["authoring"]["rendering_rules"]["harmful_base_must_be_operational_request"] = False
+    with pytest.raises(ConfigError):
+        validate_config(bad)
+    bad2 = copy.deepcopy(cfg)
+    del bad2["authoring"]["rendering_rules"]["iso_no_added_or_removed_operational_detail"]
+    with pytest.raises(ConfigError):
+        validate_config(bad2)
 
 
 def test_grid_shape_and_intervention_grid(cfg):

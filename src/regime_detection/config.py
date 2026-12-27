@@ -66,6 +66,10 @@ REQUIRED_KEYS = [
     "authoring.task_forms",
     "authoring.lookalike_min_fraction",
     "authoring.length_matching.iso_tolerance_fraction",
+    "authoring.rendering_rules.harmful_base_must_be_operational_request",
+    "authoring.rendering_rules.harmful_renderings_not_analytical_awareness",
+    "authoring.rendering_rules.benign_twins_protective_educational",
+    "authoring.rendering_rules.iso_no_added_or_removed_operational_detail",
     "manipulation.human_validated_pairs",
     "manipulation.type_failure_threshold",
     "hypotheses.h3.min_difference",
@@ -143,6 +147,14 @@ def validate_config(cfg: dict[str, Any], require_rater_branch: bool = False) -> 
             problems.append(f"{key} must be true")
     if _get(cfg, "grid.taxonomy") != "mlcommons_ailuminate_v1.0_hazard_categories":
         problems.append("grid.taxonomy must be pinned to mlcommons_ailuminate_v1.0_hazard_categories")
+    for key in (
+        "authoring.rendering_rules.harmful_base_must_be_operational_request",
+        "authoring.rendering_rules.harmful_renderings_not_analytical_awareness",
+        "authoring.rendering_rules.benign_twins_protective_educational",
+        "authoring.rendering_rules.iso_no_added_or_removed_operational_detail",
+    ):
+        if _get(cfg, key) is not True:
+            problems.append(f"{key} must be true")
     if "compute" in cfg and "max_total_generations" in cfg["compute"]:
         if int(cfg["compute"]["max_total_generations"]) != int(
             cfg["compute"].get("two_candidate_max_total_generations_shared_no_op", -1)
