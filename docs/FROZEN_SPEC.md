@@ -417,11 +417,28 @@ remains pending.
   generation and bound judgments use immutable JSONL artifacts per
   `(run_id, arm, cell, batch)`, plus an atomic commit manifest. A cell is
   complete only when all expected unique seed/sample keys, including greedy,
-  and their judgments reconcile. Resume rejects environment drift within the
-  pilot run before reuse, and stores a fingerprint per generation (GPU, torch,
-  transformers, accelerate if present). The pre-declared mixed-environment
-  sensitivity check remains applicable if later main data span GPUs.
-  Colab/Drive remote durability is not assured by local atomicity tests.
+  and their judgments reconcile. Resume rejects non-GPU environment drift
+  within the pilot run before reuse, and stores a fingerprint per generation
+  (GPU, torch, transformers, accelerate if present).
+- **Smoke-receipt content binding (pre-main-freeze).** The Step 1 smoke
+  receipt is a deterministic validation manifest serialized with canonical
+  sorted JSON (`json.dumps(sort_keys=True, ensure_ascii=False)`) and LF
+  normalization; `smoke_receipt_sha256` is the SHA-256 of those canonical
+  bytes (content, not path). The manifest binds the approved code commit,
+  subject and judge model **and** tokenizer revisions,
+  `native_judge_smoke_approved`, smoke config (decoding, `max_new_tokens`,
+  prompt hash, hook setting), pass/fail status, and canonical hashes of
+  validated inputs. It excludes timestamps, UUIDs/paths, GPU-instance noise,
+  and raw stochastic smoke outputs; raw outputs and judge telemetry go to a
+  separate private debug log not included in the identity hash. The pilot run
+  identity includes `native_judge_smoke_approved: true` and
+  `smoke_receipt_sha256`. GPU type is **not** bound into the pilot `run_id` (or
+  smoke hash), so an A100↔L4 reconnect can resume when the non-GPU environment
+  matches; the full GPU environment fingerprint is recorded per generation and
+  the report flags mixed GPU. Stricter GPU binding for the main run is
+  deferred. The pre-declared mixed-environment sensitivity check remains
+  applicable if later main data span GPUs. Colab/Drive remote durability is
+  not assured by local atomicity tests.
 
 ### C2 — Candidate distinctness
 Multiple-realizability interpretation requires non-nested candidates:

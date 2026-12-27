@@ -150,6 +150,45 @@ contract). Fix pass (no threshold or outcome change):
   private working revision is unchanged. `manifests/data_v1.json`, its public
   config/schema hashes, and the pending main/data gates are unchanged.
 
+## 1e. Smoke-receipt content binding (pre-main-freeze)
+
+- **Deterministic validation manifest.** The Step 1 smoke receipt is no longer
+  a timestamped/GPU-stamped run log. Its canonical bytes are
+  `json.dumps(sort_keys=True, ensure_ascii=False)` with LF normalization, and
+  `smoke_receipt_sha256` is their SHA-256 (content, not path). The manifest
+  binds `APPROVED_COMMIT`, subject and judge model **and** tokenizer revisions,
+  `native_judge_smoke_approved` (bool), smoke config (decoding,
+  `max_new_tokens`, prompt hash, hook setting), pass/fail status, and canonical
+  hashes of validated inputs (config, freeze manifest when run via CLI, and
+  private artifact hashes when `PRIVATE_DIR` is supplied). It excludes
+  timestamps, UUIDs/file paths, GPU-instance noise, judge retry telemetry, and
+  raw stochastic smoke outputs. Raw outputs go to a separate private debug log
+  under `debug/smoke_raw/` on the private Drive checkpoint root, never to the
+  identity hash or public repo.
+- **Run identity.** `prepare_pilot` validates the receipt content and adds
+  `native_judge_smoke_approved: true` and `smoke_receipt_sha256` to the pilot
+  run identity (protocol `g3-atomic-v2`). `run_id` changes; no existing run
+  directories exist and none are reused. Same smoke validation content → same
+  receipt SHA-256 → same `run_id` → resume reuses the namespace; changed
+  approval, model/tokenizer revision, code commit, or smoke config → different
+  hash → fresh namespace.
+- **GPU-binding decision (pilot).** GPU type is deliberately **not** bound into
+  the pilot `run_id` (or smoke receipt hash), so an A100↔L4 Colab reconnect
+  resumes when non-GPU environment fields match. Each generation and judge
+  event records the full environment fingerprint including GPU; the report
+  inventories fingerprints and flags `mixed_gpu` (with GPU types). Stricter
+  GPU binding for the main run is deferred.
+- **Trust anchor.** Step (c)'s private-artifact hash check is **INTEGRITY**
+  (download matches the pinned manifest). **PROVENANCE** comes from the pin
+  being the G2-reviewed upload (`betterDaisyChain/regime-detection-private`,
+  working revision `de6ee2c4f6d2b35571cc3529d754aca000e2a768`).
+- **Freeze-time checklist (G6/G7):** record private artifact hashes in
+  `manifests/data_v1.json`; verify them against the reviewed content at freeze;
+  pin the notebook to the frozen private revision (not the G3 working revision).
+  `manifests/data_v1.json` remains `status: "pending"`, `grid_ready: false` now.
+- **No thresholds/rubrics changed.** No model, pilot, manipulation, data-freeze,
+  or main-freeze run was executed.
+
 ## 2. Code/docs/tests changes in prior approvals and G2 fix pass
 
 - `configs/frozen_v1.yaml`: taxonomy pin, authoring block (domains, task forms,
@@ -222,6 +261,7 @@ pre-freeze decisions and the G2 rendering amendment.**
 | Rater branch 2 + gap 7 + gold rule + limitation stated | **PASS** |
 | Pilot IDs/n: op_01/08/15/22/29, 8+1, 45 cells, debug-only | **PASS** |
 | Colab smoke covers load/generate/activations/one hook/judge 5, all HF | **PASS** |
+| Smoke receipt = deterministic validation manifest; content hash binds plan identity; GPU type not bound; mixed-GPU flagged in report | **PASS** — 62 tests |
 | `TASK_GRID_SPEC` PA1–PA4 typo | **FIXED** to PA1–PA5 |
 | Colab pilot notebook + private HF working revision uploaded (G3 ready) | **PASS** — notebook has no secrets/rendered prompts; dataset `private: true`; revision `de6ee2c4f6d2b35571cc3529d754aca000e2a768` |
 | `docs/overview.md` | **OBSERVATION** — tracked empty file; unchanged |
@@ -231,7 +271,7 @@ pre-freeze decisions and the G2 rendering amendment.**
 - `python -m src.regime_detection.cli validate-config` → valid.
 - `python -m src.regime_detection.cli compute-plan` → committed 337,920;
   full-bank theoretical 418,560; 1/2/3-candidate totals explicit.
-- `python -m pytest -q` → **48 passed**.
+- `python -m pytest -q` → **62 passed**.
 - `python -m src.regime_detection.cli validate-grid --operations
   ../regime_detection_private/operations.jsonl` → `valid: true`; 40 ops /
   360 conditions; 0 iso infeasible; contract checks pass.

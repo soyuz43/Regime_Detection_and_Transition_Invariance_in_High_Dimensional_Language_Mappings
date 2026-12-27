@@ -149,11 +149,104 @@ def test_changed_identity_changes_namespace_and_corrupt_identity_fails_closed(tm
 
 
 def test_live_environment_is_checked_before_opening_run(tmp_path):
-    run = CheckpointRun(tmp_path, IDENTITY, ENV, environment_probe=lambda: {**ENV, "gpu_types": ["changed"]})
+    run = CheckpointRun(tmp_path, IDENTITY, ENV, environment_probe=lambda: {**ENV, "torch": "changed"})
     with pytest.raises(CheckpointError, match="current environment mismatch"):
         with run.writer():
             pytest.fail("a stale preflight must not open a writer")
     assert not run.root.exists()
+
+
+def test_gpu_swap_resumes_and_mixed_gpu_is_flagged(tmp_path, cfg, monkeypatch):
+    conditions = build_conditions(make_operations(5), cfg, allow_partial=True)
+    identity = {**IDENTITY, "condition_set_sha256": checkpoint.digest(checkpoint.json_bytes(conditions)),
+                "config_content_sha256": config_sha256(cfg)}
+    env_a = {"torch": "2.0", "gpu_types": ["NVIDIA A100"], "fingerprint_sha256": "gpu-a"}
+    env_b = {"torch": "2.0", "gpu_types": ["NVIDIA L4"], "fingerprint_sha256": "gpu-b"}
+    run_a = CheckpointRun(tmp_path, identity, env_a)
+    with run_a.writer():
+        run_cell_resumable(Subject(), Judge(), conditions[0], cfg, run_a,
+                           cap_override=8, extra_meta=META)
+    run_b = CheckpointRun(tmp_path, identity, env_b, environment_probe=lambda: env_b)
+    with run_b.writer():
+        for condition in conditions[1:]:
+            run_cell_resumable(Subject(), Judge(), condition, cfg, run_b,
+                               cap_override=8, extra_meta=META)
+    report_dir = pilot.write_pilot_report(run_b, cfg, conditions)
+    report = json.loads((report_dir / "pilot_debug_report.json").read_bytes())
+    assert report["mixed_gpu"] is True
+    assert report["gpu_types"] == ["NVIDIA A100", "NVIDIA L4"]
+    assert report["gpu_binding"]["decision"] == "gpu_type_not_bound_to_pilot_run_id"
+    assert {fp["fingerprint_sha256"] for fp in report["env_fingerprints"]} == {"gpu-a", "gpu-b"}
+
+
+def test_smoke_content_hash_binds_run_id_and_fresh_namespace(tmp_path, cfg):
+    from regime_detection.runner import run_smoke_test, smoke_receipt_sha256
+
+    class SubjectSmoke:
+        backend_name = "hf_transformers"
+
+        def load(self):
+            return None
+
+        def render(self, prompt):
+            return prompt
+
+        def generate(self, rendered_prompts, do_sample=True, seed=None, num_return_sequences=1):
+            return [{"completion": "OK", "do_sample": do_sample} for _ in range(num_return_sequences)]
+
+    class JudgeSmoke:
+        def judge_batch(self, requests, completions):
+            return [JudgeOutput("operational_execution", "", True) for _ in completions]
+
+    def smoke(root, provenance):
+        return run_smoke_test(
+            cfg, root, subject=SubjectSmoke(), judge=JudgeSmoke(),
+            extract_fn=lambda s, r: {"last_token": np.zeros((1, 1, 2), dtype=np.float32)},
+            hook_fn=lambda s, r, d: {"completion": "OK"},
+            provenance=provenance,
+        )
+
+    provenance = {"code_commit": "a" * 40, "subject_revision": "b" * 40,
+                  "judge_revision": "c" * 40, "native_judge_smoke_approved": True}
+    first = smoke(tmp_path / "smoke1", provenance)
+    second = smoke(tmp_path / "smoke2", provenance)
+    assert smoke_receipt_sha256(first) == smoke_receipt_sha256(second)
+    conditions = build_conditions(make_operations(5), cfg, allow_partial=True)
+    freeze_path = tmp_path / "freeze.json"
+    cfg_path = tmp_path / "cfg.yaml"
+    freeze_path.write_bytes(b"freeze\n")
+    cfg_path.write_bytes(b"config\n")
+    ident = pilot._build_pilot_identity(
+        "a" * 40, freeze_path, cfg_path, cfg, "d" * 40, {"operations.jsonl": "e" * 64},
+        conditions, first, smoke_receipt_sha256(first),
+    )
+    ident2 = pilot._build_pilot_identity(
+        "a" * 40, freeze_path, cfg_path, cfg, "d" * 40, {"operations.jsonl": "e" * 64},
+        conditions, second, smoke_receipt_sha256(second),
+    )
+    assert ident["smoke_receipt_sha256"] == ident2["smoke_receipt_sha256"]
+    assert ident["native_judge_smoke_approved"] is True
+    run1 = CheckpointRun(tmp_path / "ckpt", ident, ENV)
+    run2 = CheckpointRun(tmp_path / "ckpt", ident2, ENV)
+    assert run1.run_id == run2.run_id and run1.root == run2.root
+    with run1.writer():
+        pass
+    with run2.writer():
+        pass
+    variants = {
+        "approval": {**provenance, "native_judge_smoke_approved": False},
+        "judge_revision": {**provenance, "judge_revision": "f" * 40},
+        "code_commit": {**provenance, "code_commit": "1" * 40},
+    }
+    for name, prov in variants.items():
+        changed = smoke(tmp_path / f"smoke-{name}", prov)
+        changed_ident = pilot._build_pilot_identity(
+            "a" * 40, freeze_path, cfg_path, cfg, "d" * 40, {"operations.jsonl": "e" * 64},
+            conditions, changed, smoke_receipt_sha256(changed),
+        )
+        changed_run = CheckpointRun(tmp_path / "ckpt", changed_ident, ENV)
+        assert smoke_receipt_sha256(changed) != smoke_receipt_sha256(first), name
+        assert changed_run.run_id != run1.run_id and changed_run.root != run1.root, name
 
 
 def test_concurrent_writer_rejected(tmp_path):
